@@ -1,16 +1,22 @@
 import math
+import re
 
 import ollama
 from fastapi import FastAPI
 from pydantic import BaseModel
 
-import re
-
 from cari import cari
 
+# Dua model dengan tugas berbeda:
+# - MODEL_TULIS: mengubah pertanyaan staf jadi kalimat pencarian (ringan, cukup model kecil)
+# - MODEL: membaca kutipan SOP lalu menyusun jawaban (butuh menalar)
+MODEL_TULIS = "qwen3.5:4b"
+MODEL = "qwen3.5:9b"
+
+# Jika potongan terbaik jaraknya lebih dari ini, anggap SOP tidak membahasnya
+AMBANG = 0.9
+
 app = FastAPI()
-MODEL = "qwen3.5:4b"
-AMBANG = 0.9  # sementara; disesuaikan nanti dengan 30 pertanyaan uji
 
 
 class Pertanyaan(BaseModel):
@@ -27,23 +33,26 @@ class JawabanSOP(BaseModel):
     nomor_kutipan: list[int]
 
 
-def vektor(teks: str) -> list[float]:
-    return ollama.embed(model="bge-m3", input=teks)["embeddings"][0]
-
+# ---------------------------------------------------------------- dasar
 
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
 
-@app.post("/tes")
-def tes(p: Pertanyaan):
-    hasil = ollama.chat(
+@app.get("/tes")
+def tes():
+    r = ollama.chat(
         model=MODEL,
-        messages=[{"role": "user", "content": p.teks}],
-        think=False,  # setara /set nothink
+        messages=[{"role": "user", "content": "Jawab satu kalimat: apa ibu kota Indonesia?"}],
+        think=False,
+        options={"temperature": 0},
     )
-    return {"jawaban": hasil["message"]["content"]}
+    return {"model": MODEL, "jawaban": r["message"]["content"]}
+
+
+def vektor(teks: str):
+    return ollama.embed(model="bge-m3", input=teks)["embeddings"][0]
 
 
 @app.post("/mirip")
@@ -52,87 +61,89 @@ def mirip(d: DuaTeks):
     dot = sum(x * y for x, y in zip(va, vb))
     na = math.sqrt(sum(x * x for x in va))
     nb = math.sqrt(sum(y * y for y in vb))
-    return {"dimensi": len(va), "skor": round(dot / (na * nb), 3)}
+    return {"kemiripan": dot / (na * nb)}
 
 
-PROMPT_TULIS_ULANG = """Tulis ulang pertanyaan karyawan berikut menjadi SATU kalimat pencarian yang singkat dan formal untuk mencari di dokumen SOP perusahaan.
-Buang nama tempat, nama orang, dan kata waktu seperti besok atau kemarin. Gunakan bahasa baku seperti di dokumen resmi (contoh: "boleh bolos ga?" menjadi "ketentuan ketidakhadiran tanpa keterangan").
-Balas hanya dengan kalimat pencariannya, tanpa penjelasan.
+# ---------------------------------------------------------------- tanya SOP
 
-Pertanyaan: {pertanyaan}"""
+PROMPT_TULIS_ULANG = (
+    "Ubah pertanyaan karyawan berikut menjadi SATU frasa pencarian singkat "
+    "dalam bahasa Indonesia baku, bergaya judul ketentuan di dokumen SOP, "
+    "diawali kata 'Ketentuan'. Jangan berupa kalimat tanya. "
+    "Perbaiki salah ketik dan singkatan. Pertahankan kata kunci dan angka "
+    "dari pertanyaan. Jangan menambah topik baru. "
+    "Jawab hanya dengan frasa itu, tanpa penjelasan."
+)
 
 
-def tulis_ulang(pertanyaan: str) -> str:
+def tulis_ulang(teks: str) -> str:
     try:
         r = ollama.chat(
-            model=MODEL,
-            messages=[{
-                "role": "user",
-                "content": PROMPT_TULIS_ULANG.format(pertanyaan=pertanyaan),
-            }],
+            model=MODEL_TULIS,
+            messages=[
+                {"role": "system", "content": PROMPT_TULIS_ULANG},
+                {"role": "user", "content": teks},
+            ],
             think=False,
             options={"temperature": 0, "num_predict": 60},
         )
-        hasil = r["message"]["content"].strip().strip('"')
-        return hasil or pertanyaan
+        hasil = r["message"]["content"].strip().split("\n")[0].strip()
+        return hasil if hasil else teks
     except Exception:
-        return pertanyaan  # kalau gagal, pakai pertanyaan asli
+        return teks
 
 
 def cari_gabung(asli: str, ulang: str, k: int = 5):
-    """Cari dengan kedua versi; per potongan ambil jarak terdekat."""
-    gabung = {}
-    for q in {asli, ulang}:
+    """Cari dengan pertanyaan asli dan kalimat tulis-ulang, gabungkan,
+    ambil jarak terkecil per potongan, urutkan, ambil k teratas."""
+    terbaik = {}
+    for q in [asli, ulang]:
         for meta, doc, jarak in cari(q, k=k):
             kunci = (meta["nomor"], meta["label"])
-            if kunci not in gabung or jarak < gabung[kunci][2]:
-                gabung[kunci] = (meta, doc, jarak)
-    return sorted(gabung.values(), key=lambda h: h[2])[:k]
+            if kunci not in terbaik or jarak < terbaik[kunci][2]:
+                terbaik[kunci] = (meta, doc, jarak)
+    hasil = sorted(terbaik.values(), key=lambda h: h[2])
+    return hasil[:k]
 
 
-PROMPT_SOP = """Kamu adalah asisten HR perusahaan. Jawab pertanyaan HANYA berdasarkan kutipan SOP di bawah ini.
+def bersihkan(teks: str) -> str:
+    """Buang sisa rujukan seperti 'Kutipan [1]' atau '[2]' dari jawaban."""
+    teks = re.sub(r"(?i)\b(kutipan|pasal)\s*\[\d+(?:\s*,\s*\d+)*\]", "", teks)
+    teks = re.sub(r"\[\d+(?:\s*,\s*\d+)*\]", "", teks)
+    teks = re.sub(r"\s{2,}", " ", teks)
+    teks = re.sub(r"\s+([.,;:])", r"\1", teks)
+    return teks.strip()
+
+
+PROMPT_SOP = """Kamu asisten yang menjawab pertanyaan karyawan HANYA dari kutipan dokumen SOP yang diberikan.
 
 Aturan:
-- Jawab singkat dan langsung ke yang ditanyakan. Jangan menambahkan penjelasan tentang hal lain.
+- Jawab singkat dan langsung, dalam bahasa Indonesia.
 - Baca SEMUA kutipan dan seluruh isi tabel. Sebutkan angka dan isi tabel apa adanya.
-- Jika ada kutipan yang berkaitan dengan topik pertanyaan (syarat, batas, atau persetujuan), jawablah berdasarkan ketentuan itu.
-- Jika pertanyaan menyebut angka (misalnya jumlah hari atau menit), bandingkan dengan batas yang tertulis di kutipan, lalu jawab apakah memenuhi atau tidak.
-- Hanya jika tidak ada satu pun kutipan yang berkaitan dengan topik pertanyaan, isi jawaban dengan: Tidak ditemukan di dokumen SOP.
-- Jangan menyebut nomor kutipan dalam kurung siku di dalam jawaban; cukup sebut nomor pasal bila perlu.
-- Jangan menambahkan informasi di luar kutipan.
+- Jika ada kutipan yang berkaitan dengan topik pertanyaan (syarat, batas, persetujuan), jawab dari kutipan itu.
+- Jika pertanyaan menyebut angka, bandingkan dengan batas di kutipan. Jika angkanya sama dengan batas, anggap masih diperbolehkan.
 - Untuk pertanyaan boleh atau tidak boleh: jika kutipan menetapkan satu pilihan atau batas tertentu (misalnya hanya kelas tertentu), sampaikan ketentuan itu dan simpulkan apakah yang ditanyakan sesuai.
 - Jangan menambahkan angka atau keterangan yang tidak tertulis di kutipan.
 - Contoh: kutipan menyebut "kereta kelas eksekutif", pertanyaan "boleh naik kelas bisnis?". Jawaban yang benar: "Tidak. Ketentuannya kereta kelas eksekutif." Ini bukan "Tidak ditemukan", karena kutipan sudah membahas topiknya.
 - Contoh lain: kutipan menyebut "pembelian di atas Rp 1.000.000 memerlukan persetujuan manajer", pertanyaan "boleh beli barang Rp 2.000.000?". Jawaban yang benar: "Boleh, tetapi perlu persetujuan manajer." Jika kutipan membolehkan dengan syarat, jangan jawab "Tidak".
 - Jangan menyebut nomor pasal atau nomor kutipan di dalam jawaban. Sumber ditampilkan terpisah.
-- Jika pertanyaan menyebut jangka waktu atau jumlah yang sama dengan batas di kutipan, anggap masih diperbolehkan.
+- Hanya jika tidak ada satu pun kutipan yang berkaitan dengan topik pertanyaan, jawab persis: "Tidak ditemukan di dokumen SOP."
+- Jangan memakai informasi dari luar kutipan.
 
-Kutipan SOP:
-{konteks}
-
-Pertanyaan: {pertanyaan}
-
-Balas dalam JSON dengan dua isian:
-- jawaban: jawabanmu.
-- nomor_kutipan: daftar nomor kutipan (angka di dalam kurung siku) yang benar-benar kamu pakai untuk menjawab. Kosongkan jika tidak ada."""
-
-
-def bersihkan(teks: str) -> str:
-    """Buang rujukan nomor kutipan internal seperti (Kutipan [1]) atau [2]."""
-    teks = re.sub(r"\s*\((?:Kutipan|Pasal)?\s*\[\d+\]\)", "", teks)
-    teks = re.sub(r"\s?\[\d+\]", "", teks)
-    return re.sub(r"\s{2,}", " ", teks).strip()
+Keluarkan JSON dengan dua isian:
+- jawaban: jawabanmu
+- nomor_kutipan: daftar nomor kutipan yang kamu pakai untuk menjawab (kosong jika tidak ditemukan)"""
 
 
 @app.post("/tanya-sop")
 def tanya_sop(p: Pertanyaan):
     ulang = tulis_ulang(p.teks)
-    hasil = cari_gabung(p.teks, ulang)
-    terbaik = hasil[0][2]
-    dibaca = [f"{m['nomor']} - {m['label']} ({j:.2f})" for m, _, j in hasil]
+    hasil = cari_gabung(p.teks, ulang, k=5)
 
-    # terlalu jauh dari semua potongan: jangan panggil model sama sekali
-    if terbaik > AMBANG:
+    dibaca = [f"{m['nomor']} - {m['label']} ({j:.2f})" for m, _, j in hasil]
+    terbaik = hasil[0][2] if hasil else 99.0
+
+    if not hasil or terbaik > AMBANG:
         return {
             "jawaban": "Tidak ditemukan di dokumen SOP.",
             "sumber": [],
@@ -141,32 +152,37 @@ def tanya_sop(p: Pertanyaan):
             "dibaca": dibaca,
         }
 
-    konteks = "\n\n".join(
-        f"[{i}] {doc}" for i, (_, doc, _) in enumerate(hasil, 1)
-    )
+    konteks = "\n\n".join(f"[{i}] {doc}" for i, (_, doc, _) in enumerate(hasil, start=1))
 
-    balasan = ollama.chat(
+    r = ollama.chat(
         model=MODEL,
-        messages=[{
-            "role": "user",
-            "content": PROMPT_SOP.format(konteks=konteks, pertanyaan=p.teks),
-        }],
+        messages=[
+            {"role": "system", "content": PROMPT_SOP},
+            {"role": "user", "content": f"Kutipan:\n{konteks}\n\nPertanyaan: {p.teks}"},
+        ],
         think=False,
         format=JawabanSOP.model_json_schema(),
         options={"temperature": 0},
     )
-    isi = JawabanSOP.model_validate_json(balasan["message"]["content"])
+    out = JawabanSOP.model_validate_json(r["message"]["content"])
+    jawaban = bersihkan(out.jawaban)
 
-    dipakai = [hasil[n - 1] for n in dict.fromkeys(isi.nomor_kutipan)
-               if 1 <= n <= len(hasil)]
-    if "tidak ditemukan" in isi.jawaban.lower():
-        dipakai = []
-    elif not dipakai:
-        dipakai = hasil[:1]  # cadangan: model lupa menyebut nomor
+    if "tidak ditemukan" in jawaban.lower():
+        sumber = []
+    else:
+        nomor = [n for n in out.nomor_kutipan if 1 <= n <= len(hasil)]
+        if not nomor:
+            nomor = [1]
+        sumber = []
+        for n in nomor:
+            meta = hasil[n - 1][0]
+            teks_sumber = f"{meta['nomor']} - {meta['label']}"
+            if teks_sumber not in sumber:
+                sumber.append(teks_sumber)
 
     return {
-        "jawaban": bersihkan(isi.jawaban),
-        "sumber": [f"{m['nomor']} - {m['label']}" for m, _, _ in dipakai],
+        "jawaban": jawaban,
+        "sumber": sumber,
         "jarak_terbaik": round(terbaik, 3),
         "kalimat_pencarian": ulang,
         "dibaca": dibaca,
