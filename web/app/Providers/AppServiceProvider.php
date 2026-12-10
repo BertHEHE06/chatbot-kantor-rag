@@ -40,5 +40,9 @@ class AppServiceProvider extends ServiceProvider
 
             return false; // staff, admin, dan lainnya: tidak boleh
         });
+
+        Gate::define('use-chat', function (User $user) {
+            return $user->role !== 'admin';
+        });
     }
 }
