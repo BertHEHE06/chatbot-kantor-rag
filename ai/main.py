@@ -10,8 +10,9 @@ from cari import cari
 # Dua model dengan tugas berbeda:
 # - MODEL_TULIS: mengubah pertanyaan staf jadi kalimat pencarian (ringan, cukup model kecil)
 # - MODEL: membaca kutipan SOP lalu menyusun jawaban (butuh menalar)
-MODEL_TULIS = "qwen3.5:4b"
 MODEL = "qwen3.5:9b"
+MODEL_TULIS = MODEL
+
 
 # Jika potongan terbaik jaraknya lebih dari ini, anggap SOP tidak membahasnya
 AMBANG = 0.9
