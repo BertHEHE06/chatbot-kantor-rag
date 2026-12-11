@@ -6,13 +6,12 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 
 from cari import cari
+from prompts import PROMPT_SOP, PROMPT_TULIS_ULANG
 
-# Dua model dengan tugas berbeda:
-# - MODEL_TULIS: mengubah pertanyaan staf jadi kalimat pencarian (ringan, cukup model kecil)
-# - MODEL: membaca kutipan SOP lalu menyusun jawaban (butuh menalar)
+# Satu model untuk dua tugas: menulis ulang pertanyaan dan menjawab dari kutipan SOP.
+# MODEL_TULIS bisa diganti model lain bila ingin memisahkan tugas.
 MODEL = "qwen3.5:9b"
 MODEL_TULIS = MODEL
-
 
 # Jika potongan terbaik jaraknya lebih dari ini, anggap SOP tidak membahasnya
 AMBANG = 0.9
@@ -67,15 +66,6 @@ def mirip(d: DuaTeks):
 
 # ---------------------------------------------------------------- tanya SOP
 
-PROMPT_TULIS_ULANG = (
-    "Ubah pertanyaan karyawan berikut menjadi SATU frasa pencarian singkat "
-    "dalam bahasa Indonesia baku, bergaya judul ketentuan di dokumen SOP, "
-    "diawali kata 'Ketentuan'. Jangan berupa kalimat tanya. "
-    "Perbaiki salah ketik dan singkatan. Pertahankan kata kunci dan angka "
-    "dari pertanyaan. Jangan menambah topik baru. "
-    "Jawab hanya dengan frasa itu, tanpa penjelasan."
-)
-
 
 def tulis_ulang(teks: str) -> str:
     try:
@@ -114,26 +104,6 @@ def bersihkan(teks: str) -> str:
     teks = re.sub(r"\s{2,}", " ", teks)
     teks = re.sub(r"\s+([.,;:])", r"\1", teks)
     return teks.strip()
-
-
-PROMPT_SOP = """Kamu asisten yang menjawab pertanyaan karyawan HANYA dari kutipan dokumen SOP yang diberikan.
-
-Aturan:
-- Jawab singkat dan langsung, dalam bahasa Indonesia.
-- Baca SEMUA kutipan dan seluruh isi tabel. Sebutkan angka dan isi tabel apa adanya.
-- Jika ada kutipan yang berkaitan dengan topik pertanyaan (syarat, batas, persetujuan), jawab dari kutipan itu.
-- Jika pertanyaan menyebut angka, bandingkan dengan batas di kutipan. Jika angkanya sama dengan batas, anggap masih diperbolehkan.
-- Untuk pertanyaan boleh atau tidak boleh: jika kutipan menetapkan satu pilihan atau batas tertentu (misalnya hanya kelas tertentu), sampaikan ketentuan itu dan simpulkan apakah yang ditanyakan sesuai.
-- Jangan menambahkan angka atau keterangan yang tidak tertulis di kutipan.
-- Contoh: kutipan menyebut "kereta kelas eksekutif", pertanyaan "boleh naik kelas bisnis?". Jawaban yang benar: "Tidak. Ketentuannya kereta kelas eksekutif." Ini bukan "Tidak ditemukan", karena kutipan sudah membahas topiknya.
-- Contoh lain: kutipan menyebut "pembelian di atas Rp 1.000.000 memerlukan persetujuan manajer", pertanyaan "boleh beli barang Rp 2.000.000?". Jawaban yang benar: "Boleh, tetapi perlu persetujuan manajer." Jika kutipan membolehkan dengan syarat, jangan jawab "Tidak".
-- Jangan menyebut nomor pasal atau nomor kutipan di dalam jawaban. Sumber ditampilkan terpisah.
-- Hanya jika tidak ada satu pun kutipan yang berkaitan dengan topik pertanyaan, jawab persis: "Tidak ditemukan di dokumen SOP."
-- Jangan memakai informasi dari luar kutipan.
-
-Keluarkan JSON dengan dua isian:
-- jawaban: jawabanmu
-- nomor_kutipan: daftar nomor kutipan yang kamu pakai untuk menjawab (kosong jika tidak ditemukan)"""
 
 
 @app.post("/tanya-sop")
