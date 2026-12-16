@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Pesan;
 use App\Models\User;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
@@ -16,11 +18,10 @@ class ChatController extends Controller
     {
         Gate::authorize('use-chat');
 
-        // Hasil dari pertanyaan terakhir (flash: hanya tampil sekali, hilang saat refresh)
-        return view('chat', session('hasil', []));
+        return view('chat');
     }
 
-    public function kirim(Request $request)
+    public function kirim(Request $request): JsonResponse
     {
         Gate::authorize('use-chat');
 
@@ -30,12 +31,27 @@ class ChatController extends Controller
         $pertanyaan = $data['pertanyaan'];
         $user = $request->user();
 
-        // 1. Klasifikasi pertanyaan
+        $hasil = $this->proses($user, $pertanyaan);
+
+        Pesan::create([
+            'user_id' => $user->id,
+            'pertanyaan' => $pertanyaan,
+            'jawaban' => $hasil['jawaban'] ?? $hasil['error'],
+            'jenis' => $hasil['jenis'],
+            'sumber' => $hasil['sumber'],
+        ]);
+
+        return response()->json(['pertanyaan' => $pertanyaan] + $hasil);
+    }
+
+    // Klasifikasi, routing, dan pengecekan hak akses (selalu di Laravel, bukan di model).
+    private function proses(User $user, string $pertanyaan): array
+    {
         try {
             $k = Http::timeout(120)
                 ->post(config('services.ai.url') . '/klasifikasi', ['teks' => $pertanyaan]);
-        } catch (ConnectionException $e) {
-            return $this->tampil($pertanyaan, error: 'Layanan AI belum menyala. Jalankan FastAPI di port 8100.');
+        } catch (ConnectionException) {
+            return $this->hasil('error', error: 'Layanan AI belum menyala. Jalankan FastAPI di port 8100.');
         }
 
         if ($k->failed()) {
@@ -47,49 +63,45 @@ class ChatController extends Controller
             $namaOrang = trim($k['nama_orang'] ?? '');
         }
 
-        // 2. Routing + pengecekan hak akses (selalu di Laravel, bukan di model)
-        switch ($jenis) {
-            case 'gaji':
-                return $this->jalurGaji($user, $pertanyaan, $namaOrang);
-
-            case 'sales':
-                if (! Gate::allows('view-sales')) {
-                    return $this->tampil($pertanyaan, jawaban: 'Maaf, Anda tidak memiliki akses ke data penjualan.');
-                }
-                // TODO: ambil data penjualan dari MySQL + tabel + Excel
-                return $this->tampil($pertanyaan, jawaban: 'Fitur data penjualan segera tersedia.');
-
-            case 'lainnya':
-                return $this->tampil(
-                    $pertanyaan,
-                    jawaban: 'Saya hanya bisa membantu soal aturan perusahaan, penjualan, dan gaji sesuai akses Anda.'
-                );
-
-            default: // sop
-                return $this->jalurSop($pertanyaan);
-        }
+        return match ($jenis) {
+            'gaji' => $this->jalurGaji($user, $pertanyaan, $namaOrang),
+            'sales' => $this->jalurSales(),
+            'lainnya' => $this->hasil(
+                'lainnya',
+                jawaban: 'Saya hanya bisa membantu soal aturan perusahaan, penjualan, dan gaji sesuai akses Anda.'
+            ),
+            default => $this->jalurSop($pertanyaan),
+        };
     }
 
-    private function jalurSop(string $pertanyaan)
+    private function jalurSop(string $pertanyaan): array
     {
         try {
             $res = Http::timeout(120)
                 ->post(config('services.ai.url') . '/tanya-sop', ['teks' => $pertanyaan]);
-        } catch (ConnectionException $e) {
-            return $this->tampil($pertanyaan, error: 'Layanan AI belum menyala. Jalankan FastAPI di port 8100.');
+        } catch (ConnectionException) {
+            return $this->hasil('error', error: 'Layanan AI belum menyala. Jalankan FastAPI di port 8100.');
         }
 
         if ($res->failed()) {
-            return $this->tampil($pertanyaan, error: 'Layanan AI mengembalikan error (' . $res->status() . ').');
+            return $this->hasil('error', error: 'Layanan AI mengembalikan error (' . $res->status() . ').');
         }
 
-        return $this->tampil($pertanyaan, jawaban: $res['jawaban'], sumber: $res['sumber'] ?? []);
+        return $this->hasil('sop', jawaban: $res['jawaban'], sumber: $res['sumber'] ?? []);
     }
 
-    private function jalurGaji($user, string $pertanyaan, string $namaOrang)
+    private function jalurSales(): array
     {
-        $pesanTolak = 'Maaf, Anda tidak memiliki akses ke informasi gaji yang diminta.';
+        if (! Gate::allows('view-sales')) {
+            return $this->hasil('sales', jawaban: 'Maaf, Anda tidak memiliki akses ke data penjualan.');
+        }
 
+        // TODO: ambil data penjualan dari MySQL + tabel + Excel
+        return $this->hasil('sales', jawaban: 'Fitur data penjualan segera tersedia.');
+    }
+
+    private function jalurGaji(User $user, string $pertanyaan, string $namaOrang): array
+    {
         $targets = $this->cariTarget($namaOrang, $pertanyaan);
 
         // Log sementara untuk debugging (storage/logs/laravel.log)
@@ -102,11 +114,11 @@ class ChatController extends Controller
         // Ditolak jika target tidak ketemu, atau ada SATU saja target yang tidak boleh dilihat.
         // Pesan sengaja sama supaya tidak membocorkan siapa saja yang ada di sistem.
         if ($targets->isEmpty() || $targets->contains(fn ($t) => Gate::denies('view-salary', $t))) {
-            return $this->tampil($pertanyaan, jawaban: $pesanTolak);
+            return $this->hasil('gaji', jawaban: 'Maaf, Anda tidak memiliki akses ke informasi gaji yang diminta.');
         }
 
         // TODO: ambil gaji $targets dari MySQL (tanpa melibatkan model)
-        return $this->tampil($pertanyaan, jawaban: 'Fitur gaji segera tersedia.');
+        return $this->hasil('gaji', jawaban: 'Fitur gaji segera tersedia.');
     }
 
     private function cariTarget(string $nama, string $pertanyaan): Collection
@@ -163,14 +175,9 @@ class ChatController extends Controller
         return $q->limit(50)->get();
     }
 
-    // $sumber = null artinya jawaban bukan dari SOP (penjualan, gaji, sapaan): blok sumber tidak ditampilkan.
-    private function tampil(string $pertanyaan, ?string $jawaban = null, ?array $sumber = null, ?string $error = null)
+    // sumber = null artinya jawaban bukan dari SOP (penjualan, gaji, sapaan, error).
+    private function hasil(string $jenis, ?string $jawaban = null, ?array $sumber = null, ?string $error = null): array
     {
-        return redirect()->route('chat')->with('hasil', [
-            'pertanyaan' => $pertanyaan,
-            'jawaban' => $jawaban,
-            'sumber' => $sumber,
-            'error' => $error,
-        ]);
+        return ['jawaban' => $jawaban, 'sumber' => $sumber, 'jenis' => $jenis, 'error' => $error];
     }
 }
