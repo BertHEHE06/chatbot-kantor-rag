@@ -6,7 +6,8 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 
 from cari import cari
-from prompts import PROMPT_SOP, PROMPT_TULIS_ULANG
+from prompts import PROMPT_KLASIFIKASI, PROMPT_SOP, PROMPT_TULIS_ULANG
+from typing import Literal
 
 # Satu model untuk dua tugas: menulis ulang pertanyaan dan menjawab dari kutipan SOP.
 # MODEL_TULIS bisa diganti model lain bila ingin memisahkan tugas.
@@ -158,3 +159,27 @@ def tanya_sop(p: Pertanyaan):
         "kalimat_pencarian": ulang,
         "dibaca": dibaca,
     }
+
+class Klasifikasi(BaseModel):
+    jenis: Literal["sop", "sales", "gaji", "lainnya"]
+    nama_orang: str = ""
+
+
+@app.post("/klasifikasi")
+def klasifikasi(p: Pertanyaan):
+    try:
+        r = ollama.chat(
+            model=MODEL,
+            messages=[
+                {"role": "system", "content": PROMPT_KLASIFIKASI},
+                {"role": "user", "content": p.teks},
+            ],
+            think=False,
+            format=Klasifikasi.model_json_schema(),
+            options={"temperature": 0, "num_predict": 80},
+        )
+        out = Klasifikasi.model_validate_json(r["message"]["content"])
+        return {"jenis": out.jenis, "nama_orang": out.nama_orang}
+    except Exception:
+        # Jika gagal, jatuh ke jalur SOP. Aman: dokumen SOP tidak berisi data gaji.
+        return {"jenis": "sop", "nama_orang": "", "error": True}
