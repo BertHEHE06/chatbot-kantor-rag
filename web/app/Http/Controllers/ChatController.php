@@ -163,7 +163,8 @@ class ChatController extends Controller
         return $q->limit(50)->get();
     }
 
-    private function tampil(string $pertanyaan, ?string $jawaban = null, array $sumber = [], ?string $error = null)
+    // $sumber = null artinya jawaban bukan dari SOP (penjualan, gaji, sapaan): blok sumber tidak ditampilkan.
+    private function tampil(string $pertanyaan, ?string $jawaban = null, ?array $sumber = null, ?string $error = null)
     {
         return redirect()->route('chat')->with('hasil', [
             'pertanyaan' => $pertanyaan,
