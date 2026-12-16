@@ -18,7 +18,10 @@ class ChatController extends Controller
     {
         Gate::authorize('use-chat');
 
-        return view('chat');
+        // Riwayat selalu dari user yang login (session), bukan dari input request.
+        $riwayat = auth()->user()->pesan()->orderByDesc('id')->limit(50)->get()->reverse()->values();
+
+        return view('chat', ['riwayat' => $riwayat]);
     }
 
     public function kirim(Request $request): JsonResponse
