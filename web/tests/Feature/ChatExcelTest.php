@@ -90,7 +90,7 @@ class ChatExcelTest extends TestCase
         $this->assertStringContainsString('.xlsx', $r->headers->get('Content-Disposition'));
 
         $x = $this->bukaExcel($r);
-        $this->assertSame(['Rekap', 'Detail'], $x->getSheetNames());
+        $this->assertSame(['Rekap', 'Per Penjual', 'Detail'], $x->getSheetNames());
         $this->assertSame(
             'Total penjualan November 2026: Rp 5.100.000 dari 2 transaksi (10 unit).',
             $x->getSheetByName('Rekap')->getCell('A1')->getValue()

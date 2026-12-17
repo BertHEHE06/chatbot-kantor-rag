@@ -58,11 +58,11 @@ class ExcelSalesTest extends TestCase
         return $x->getSheetByName($sheet)->getCell($alamat)->getValue();
     }
 
-    public function test_ada_dua_sheet_rekap_dan_detail(): void
+    public function test_ada_tiga_sheet_rekap_per_penjual_dan_detail(): void
     {
         $x = ExcelSales::buat('sales', $this->nov1, $this->nov30, 'November 2026');
 
-        $this->assertSame(['Rekap', 'Detail'], $x->getSheetNames());
+        $this->assertSame(['Rekap', 'Per Penjual', 'Detail'], $x->getSheetNames());
     }
 
     public function test_rekap_tanpa_produk_per_produk_dengan_angka_asli(): void
@@ -99,6 +99,43 @@ class ExcelSalesTest extends TestCase
         ]);
         $this->assertSame(['Citra', 2, 700000], [
             $this->nilai($x, 'Rekap', 'A5'), $this->nilai($x, 'Rekap', 'B5'), $this->nilai($x, 'Rekap', 'C5'),
+        ]);
+    }
+
+    public function test_sheet_per_penjual_memuat_transaksi_unit_dan_omzet_tiap_penjual(): void
+    {
+        $x = ExcelSales::buat('sales', $this->nov1, $this->nov30, 'November 2026');
+
+        $this->assertSame('Penjual terbaik November 2026 adalah Sari dengan omzet Rp 10.900.000.', $this->nilai($x, 'Per Penjual', 'A1'));
+        $this->assertSame(['Penjual', 'Transaksi', 'Unit', 'Omzet'], [
+            $this->nilai($x, 'Per Penjual', 'A3'), $this->nilai($x, 'Per Penjual', 'B3'),
+            $this->nilai($x, 'Per Penjual', 'C3'), $this->nilai($x, 'Per Penjual', 'D3'),
+        ]);
+        $this->assertSame(['Sari', 2, 5, 10900000], [
+            $this->nilai($x, 'Per Penjual', 'A4'), $this->nilai($x, 'Per Penjual', 'B4'),
+            $this->nilai($x, 'Per Penjual', 'C4'), $this->nilai($x, 'Per Penjual', 'D4'),
+        ]);
+        $this->assertSame(['Citra', 2, 3, 3100000], [
+            $this->nilai($x, 'Per Penjual', 'A5'), $this->nilai($x, 'Per Penjual', 'B5'),
+            $this->nilai($x, 'Per Penjual', 'C5'), $this->nilai($x, 'Per Penjual', 'D5'),
+        ]);
+        // Penjual dari tim IT tidak ikut
+        $this->assertNull($this->nilai($x, 'Per Penjual', 'A6'));
+        $this->assertSame('"Rp" #,##0', $x->getSheetByName('Per Penjual')->getStyle('D4')->getNumberFormat()->getFormatCode());
+    }
+
+    public function test_sheet_per_penjual_mengikuti_produk_yang_dipilih(): void
+    {
+        $x = ExcelSales::buat('sales', $this->nov1, $this->nov30, 'November 2026', 'Keyboard');
+
+        $this->assertSame('Penjual terbaik Keyboard November 2026 adalah Sari dengan omzet Rp 1.400.000.', $this->nilai($x, 'Per Penjual', 'A1'));
+        $this->assertSame(['Sari', 1, 4, 1400000], [
+            $this->nilai($x, 'Per Penjual', 'A4'), $this->nilai($x, 'Per Penjual', 'B4'),
+            $this->nilai($x, 'Per Penjual', 'C4'), $this->nilai($x, 'Per Penjual', 'D4'),
+        ]);
+        $this->assertSame(['Citra', 1, 2, 700000], [
+            $this->nilai($x, 'Per Penjual', 'A5'), $this->nilai($x, 'Per Penjual', 'B5'),
+            $this->nilai($x, 'Per Penjual', 'C5'), $this->nilai($x, 'Per Penjual', 'D5'),
         ]);
     }
 
@@ -154,9 +191,9 @@ class ExcelSalesTest extends TestCase
             'Januari 2026'
         );
 
-        $this->assertSame('Tidak ada data penjualan Januari 2026.', $this->nilai($x, 'Rekap', 'A1'));
-        $this->assertNull($this->nilai($x, 'Rekap', 'A3'));
-        $this->assertSame('Tidak ada data penjualan Januari 2026.', $this->nilai($x, 'Detail', 'A1'));
-        $this->assertNull($this->nilai($x, 'Detail', 'A3'));
+        foreach (['Rekap', 'Per Penjual', 'Detail'] as $sheet) {
+            $this->assertSame('Tidak ada data penjualan Januari 2026.', $this->nilai($x, $sheet, 'A1'));
+            $this->assertNull($this->nilai($x, $sheet, 'A3'));
+        }
     }
 }

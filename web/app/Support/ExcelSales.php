@@ -17,7 +17,7 @@ class ExcelSales
     private const FORMAT_TANGGAL = 'dd/mm/yyyy';
 
     /**
-     * Susun file Excel dua sheet (Rekap dan Detail) dari data MySQL lewat LaporanSales.
+     * Susun file Excel tiga sheet (Rekap, Per Penjual, Detail) dari data MySQL lewat LaporanSales.
      * Semua baris ikut, tanpa batas tampil di chat.
      */
     public static function buat(
@@ -30,9 +30,11 @@ class ExcelSales
         $x = new Spreadsheet();
 
         $rekap = LaporanSales::buat('total', $team, $mulai, $akhir, $label, $produk, 5, null);
+        $perPenjual = LaporanSales::buat('per_penjual', $team, $mulai, $akhir, $label, $produk, 50, null);
         $detail = LaporanSales::buat('detail', $team, $mulai, $akhir, $label, $produk, 5, null);
 
         self::isiSheet($x->getActiveSheet(), 'Rekap', $rekap);
+        self::isiSheet($x->createSheet(), 'Per Penjual', $perPenjual);
         self::isiSheet($x->createSheet(), 'Detail', $detail);
         $x->setActiveSheetIndex(0);
 
