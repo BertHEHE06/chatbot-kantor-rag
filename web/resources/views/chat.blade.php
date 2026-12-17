@@ -9,6 +9,7 @@
             'jawaban' => $p->jawaban,
             'sumber' => $p->sumber,
             'jenis' => $p->jenis,
+            'tabel' => $p->tabel,
         ])->values();
     @endphp
 
@@ -71,6 +72,36 @@
             return gelembungPesan(teks, 'bg-red-50 text-red-700');
         }
 
+        function tabelHasil(t) {
+            const bungkus = el('div', 'mt-2 overflow-x-auto whitespace-normal');
+            const tabel = el('table', 'min-w-full text-xs border-collapse');
+
+            const kepala = el('tr');
+            t.kolom.forEach(judul => {
+                kepala.appendChild(el('th', 'px-2 py-1 text-left font-medium bg-gray-100 border border-gray-200', judul));
+            });
+            const thead = el('thead');
+            thead.appendChild(kepala);
+            tabel.appendChild(thead);
+
+            const badan = el('tbody');
+            t.baris.forEach(baris => {
+                const tr = el('tr');
+                baris.forEach(sel => {
+                    const angka = /^(Rp )?[\d.]+$/.test(sel);
+                    tr.appendChild(el('td', 'px-2 py-1 border border-gray-200 ' + (angka ? 'text-right' : 'text-left'), sel));
+                });
+                badan.appendChild(tr);
+            });
+            tabel.appendChild(badan);
+            bungkus.appendChild(tabel);
+
+            if (t.total_baris > t.baris.length) {
+                bungkus.appendChild(el('div', 'mt-1 text-xs text-gray-500', 'Menampilkan ' + t.baris.length + ' dari ' + t.total_baris + ' baris.'));
+            }
+            return bungkus;
+        }
+
         function gelembungJawaban(p) {
             const teks = p.jawaban ?? p.error ?? '';
             if (p.jenis === 'error' || p.error) {
@@ -88,6 +119,11 @@
                 const ikon = el('span');
                 ikon.innerHTML = IKON_GEMBOK; // konstanta di atas, bukan dari user
                 isi.prepend(ikon);
+            }
+
+            // Tabel hanya ada untuk jawaban sales yang punya data
+            if (p.tabel) {
+                isi.appendChild(tabelHasil(p.tabel));
             }
 
             // Blok sumber hanya untuk jawaban SOP (sumber bukan null)
