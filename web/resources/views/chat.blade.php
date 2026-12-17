@@ -5,6 +5,7 @@
 
     @php
         $data = ($riwayat ?? collect())->map(fn ($p) => [
+            'pesan_id' => $p->id,
             'pertanyaan' => $p->pertanyaan,
             'jawaban' => $p->jawaban,
             'sumber' => $p->sumber,
@@ -34,6 +35,7 @@
     <script>
         const riwayat = @json($data);
         const urlKirim = @json(route('chat.kirim', [], false));
+        const urlExcel = @json(route('chat.excel', ['pesan' => '__ID__'], false));
         const csrf = @json(csrf_token());
 
         const kotak = document.getElementById('pesan');
@@ -97,9 +99,16 @@
             bungkus.appendChild(tabel);
 
             if (t.total_baris > t.baris.length) {
-                bungkus.appendChild(el('div', 'mt-1 text-xs text-gray-500', 'Menampilkan ' + t.baris.length + ' dari ' + t.total_baris + ' baris.'));
+                bungkus.appendChild(el('div', 'mt-1 text-xs text-gray-500', 'Menampilkan ' + t.baris.length + ' dari ' + t.total_baris + ' baris. File Excel berisi semua baris.'));
             }
             return bungkus;
+        }
+
+        // Link biasa ke route unduhan; browser langsung mengunduh file .xlsx
+        function tombolExcel(pesanId) {
+            const a = el('a', 'inline-block mt-2 px-3 py-1 text-xs font-medium whitespace-normal text-gray-700 bg-gray-100 border border-gray-300 rounded-md hover:bg-gray-200', 'Download Excel');
+            a.href = urlExcel.replace('__ID__', encodeURIComponent(pesanId));
+            return a;
         }
 
         function gelembungJawaban(p) {
@@ -121,9 +130,12 @@
                 isi.prepend(ikon);
             }
 
-            // Tabel hanya ada untuk jawaban sales yang punya data
+            // Tabel dan tombol Excel hanya ada untuk jawaban sales yang punya data
             if (p.tabel) {
                 isi.appendChild(tabelHasil(p.tabel));
+                if (p.pesan_id) {
+                    isi.appendChild(tombolExcel(p.pesan_id));
+                }
             }
 
             // Blok sumber hanya untuk jawaban SOP (sumber bukan null)

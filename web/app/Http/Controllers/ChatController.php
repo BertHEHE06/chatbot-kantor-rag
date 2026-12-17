@@ -46,7 +46,7 @@ class ChatController extends Controller
 
         $hasil = $this->proses($user, $pertanyaan);
 
-        Pesan::create([
+        $pesan = Pesan::create([
             'user_id' => $user->id,
             'pertanyaan' => $pertanyaan,
             'jawaban' => $hasil['jawaban'] ?? $hasil['error'],
@@ -56,7 +56,7 @@ class ChatController extends Controller
             'filter' => $hasil['filter'] ?? null,
         ]);
 
-        return response()->json(['pertanyaan' => $pertanyaan] + $hasil);
+        return response()->json(['pertanyaan' => $pertanyaan, 'pesan_id' => $pesan->id] + $hasil);
     }
 
     // Unduh Excel dari pesan sales yang tersimpan. Data dibuat ulang dari filter tersimpan,
