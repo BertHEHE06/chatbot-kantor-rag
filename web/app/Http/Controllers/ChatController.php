@@ -85,6 +85,8 @@ class ChatController extends Controller
             $periode['akhir'],
             $periode['label'],
             $filter['produk'] ?? '',
+            // "saya" berarti pemilik pesan, yang sudah dipastikan sama dengan user yang login.
+            ($filter['penjual'] ?? 'semua') === 'saya' ? $user->id : null,
         );
 
         $nama = 'penjualan-' . Str::slug($periode['label']) . '.xlsx';
@@ -170,6 +172,14 @@ class ChatController extends Controller
 
         $filter = $res->json();
 
+        // Penjual lain disebut: belum didukung. Dijawab jujur, tidak diam-diam menampilkan data tim.
+        if (($filter['penjual'] ?? 'semua') === 'orang_lain') {
+            return $this->hasil('sales', jawaban: 'Filter per nama penjual belum tersedia. Coba minta "penjualan per penjual" untuk melihat semua penjual, atau "penjualan saya" untuk milik Anda.');
+        }
+
+        // "saya" diterjemahkan Laravel menjadi user yang login. Model hanya memilih kata, tidak pernah id.
+        $penjualId = ($filter['penjual'] ?? 'semua') === 'saya' ? $user->id : null;
+
         // Produk disebut tapi tidak cocok dengan daftar: tanya balik, jangan menebak.
         if (($filter['produk_disebut'] ?? '') !== '' && ($filter['produk'] ?? '') === '') {
             return $this->hasil('sales', jawaban: 'Produk "' . $filter['produk_disebut']
@@ -197,6 +207,7 @@ class ChatController extends Controller
             $periode['label'],
             $filter['produk'] ?? '',
             (int) ($filter['jumlah'] ?? 5),
+            penjualId: $penjualId,
         );
 
         $tabel = null;
@@ -216,7 +227,7 @@ class ChatController extends Controller
         // Filter disimpan supaya Excel bisa dibuat ulang dengan hasil yang sama.
         $simpanFilter = Arr::only($filter, [
             'periode', 'bulan', 'tahun', 'kuartal', 'tanggal_mulai', 'tanggal_akhir',
-            'produk', 'jenis', 'jumlah', 'minta_excel',
+            'produk', 'jenis', 'jumlah', 'minta_excel', 'penjual',
         ]);
 
         return $this->hasil('sales', jawaban: $kalimat, tabel: $tabel, filter: $simpanFilter);

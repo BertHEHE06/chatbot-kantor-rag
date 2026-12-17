@@ -46,6 +46,7 @@ class LaporanSales
      * @param  string  $jenis  total | terlaris | per_penjual | detail
      * @param  ?CarbonInterface  $mulai  null bersama $akhir berarti seluruh data
      * @param  ?int  $batasBaris  batas baris yang dikembalikan; null = semua (untuk Excel)
+     * @param  ?int  $penjualId  id user penjual; null = seluruh tim. Hanya mempersempit, tim tetap dipaksa.
      * @return array{kalimat: string, kolom: array, baris: array, total_baris: int, ada_data: bool}
      */
     public static function buat(
@@ -57,14 +58,15 @@ class LaporanSales
         string $produk = '',
         int $jumlah = 5,
         ?int $batasBaris = 10,
+        ?int $penjualId = null,
     ): array {
         if (! in_array($jenis, ['total', 'terlaris', 'per_penjual', 'detail'], true)) {
             throw new InvalidArgumentException("Jenis laporan tidak dikenal: {$jenis}");
         }
         $jumlah = max(1, min($jumlah, 50));
-        $sebut = $produk !== '' ? ' ' . $produk : '';
+        $sebut = ($produk !== '' ? ' ' . $produk : '') . ($penjualId !== null ? ' Anda' : '');
 
-        $ringkas = self::dasar($team, $mulai, $akhir, $produk)
+        $ringkas = self::dasar($team, $mulai, $akhir, $produk, $penjualId)
             ->selectRaw('count(*) as transaksi, coalesce(sum(sales.quantity), 0) as unit, coalesce(sum(sales.total), 0) as omzet')
             ->first();
         $transaksi = (int) $ringkas->transaksi;
@@ -83,11 +85,11 @@ class LaporanSales
 
         [$kolom, $baris] = match ($jenis) {
             'total' => $produk === ''
-                ? [self::KOLOM_PRODUK, self::perProduk($team, $mulai, $akhir, $produk, false, $jumlah)]
-                : [self::KOLOM_PENJUAL_RINGKAS, self::perPenjual($team, $mulai, $akhir, $produk, null)],
-            'terlaris' => [self::KOLOM_PRODUK, self::perProduk($team, $mulai, $akhir, $produk, true, $jumlah)],
-            'per_penjual' => [self::KOLOM_PENJUAL, self::perPenjual($team, $mulai, $akhir, $produk, $jumlah)],
-            'detail' => [self::KOLOM_DETAIL, self::detail($team, $mulai, $akhir, $produk, $batasBaris)],
+                ? [self::KOLOM_PRODUK, self::perProduk($team, $mulai, $akhir, $produk, false, $jumlah, $penjualId)]
+                : [self::KOLOM_PENJUAL_RINGKAS, self::perPenjual($team, $mulai, $akhir, $produk, null, $penjualId)],
+            'terlaris' => [self::KOLOM_PRODUK, self::perProduk($team, $mulai, $akhir, $produk, true, $jumlah, $penjualId)],
+            'per_penjual' => [self::KOLOM_PENJUAL, self::perPenjual($team, $mulai, $akhir, $produk, $jumlah, $penjualId)],
+            'detail' => [self::KOLOM_DETAIL, self::detail($team, $mulai, $akhir, $produk, $batasBaris, $penjualId)],
         };
 
         $kalimat = match ($jenis) {
@@ -139,7 +141,7 @@ class LaporanSales
         return 'Rp ' . number_format($angka, 0, ',', '.');
     }
 
-    private static function dasar(string $team, ?CarbonInterface $mulai, ?CarbonInterface $akhir, string $produk): Builder
+    private static function dasar(string $team, ?CarbonInterface $mulai, ?CarbonInterface $akhir, string $produk, ?int $penjualId): Builder
     {
         $q = DB::table('sales')
             ->leftJoin('users', 'users.id', '=', 'sales.user_id')
@@ -151,13 +153,16 @@ class LaporanSales
         if ($produk !== '') {
             $q->where('sales.product', $produk);
         }
+        if ($penjualId !== null) {
+            $q->where('sales.user_id', $penjualId);
+        }
 
         return $q;
     }
 
-    private static function perProduk(string $team, ?CarbonInterface $mulai, ?CarbonInterface $akhir, string $produk, bool $urutUnit, int $jumlah): array
+    private static function perProduk(string $team, ?CarbonInterface $mulai, ?CarbonInterface $akhir, string $produk, bool $urutUnit, int $jumlah, ?int $penjualId): array
     {
-        $q = self::dasar($team, $mulai, $akhir, $produk)
+        $q = self::dasar($team, $mulai, $akhir, $produk, $penjualId)
             ->selectRaw('sales.product as produk, sum(sales.quantity) as unit, sum(sales.total) as omzet')
             ->groupBy('sales.product');
 
@@ -174,9 +179,9 @@ class LaporanSales
         ])->all();
     }
 
-    private static function perPenjual(string $team, ?CarbonInterface $mulai, ?CarbonInterface $akhir, string $produk, ?int $jumlah): array
+    private static function perPenjual(string $team, ?CarbonInterface $mulai, ?CarbonInterface $akhir, string $produk, ?int $jumlah, ?int $penjualId): array
     {
-        $q = self::dasar($team, $mulai, $akhir, $produk)
+        $q = self::dasar($team, $mulai, $akhir, $produk, $penjualId)
             ->selectRaw(
                 'coalesce(users.name, ?) as penjual, count(*) as transaksi, sum(sales.quantity) as unit, sum(sales.total) as omzet',
                 [self::TANPA_PENJUAL]
@@ -205,9 +210,9 @@ class LaporanSales
         })->all();
     }
 
-    private static function detail(string $team, ?CarbonInterface $mulai, ?CarbonInterface $akhir, string $produk, ?int $batas): array
+    private static function detail(string $team, ?CarbonInterface $mulai, ?CarbonInterface $akhir, string $produk, ?int $batas, ?int $penjualId): array
     {
-        $q = self::dasar($team, $mulai, $akhir, $produk)
+        $q = self::dasar($team, $mulai, $akhir, $produk, $penjualId)
             ->selectRaw(
                 'sales.sale_date as tanggal, sales.product as produk, sales.quantity as jumlah, sales.unit_price as harga, sales.total as total, coalesce(users.name, ?) as penjual',
                 [self::TANPA_PENJUAL]

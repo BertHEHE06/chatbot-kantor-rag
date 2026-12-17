@@ -19,6 +19,7 @@ class ExcelSales
     /**
      * Susun file Excel tiga sheet (Rekap, Per Penjual, Detail) dari data MySQL lewat LaporanSales.
      * Semua baris ikut, tanpa batas tampil di chat.
+     * $penjualId null = seluruh tim; berisi id user = hanya transaksi milik user itu.
      */
     public static function buat(
         string $team,
@@ -26,12 +27,13 @@ class ExcelSales
         ?CarbonInterface $akhir,
         string $label,
         string $produk = '',
+        ?int $penjualId = null,
     ): Spreadsheet {
         $x = new Spreadsheet();
 
-        $rekap = LaporanSales::buat('total', $team, $mulai, $akhir, $label, $produk, 5, null);
-        $perPenjual = LaporanSales::buat('per_penjual', $team, $mulai, $akhir, $label, $produk, 50, null);
-        $detail = LaporanSales::buat('detail', $team, $mulai, $akhir, $label, $produk, 5, null);
+        $rekap = LaporanSales::buat('total', $team, $mulai, $akhir, $label, $produk, 5, null, $penjualId);
+        $perPenjual = LaporanSales::buat('per_penjual', $team, $mulai, $akhir, $label, $produk, 50, null, $penjualId);
+        $detail = LaporanSales::buat('detail', $team, $mulai, $akhir, $label, $produk, 5, null, $penjualId);
 
         self::isiSheet($x->getActiveSheet(), 'Rekap', $rekap);
         self::isiSheet($x->createSheet(), 'Per Penjual', $perPenjual);

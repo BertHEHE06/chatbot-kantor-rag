@@ -121,6 +121,22 @@ def main() -> None:
                 f.write(f"  - salah: {'; '.join(salah)}\n  - hasil: {hasil}\n")
     print(f"Disimpan: {file}")
 
-
+TEST_CASES += [
+    ("berapa penjualan saya bulan lalu", {"penjual": "saya", "periode": "bulan_lalu"}),
+    ("bisakah saya melihat semua transaksi saya sendiri bulan 5",
+     {"penjual": "saya", "jenis": "detail", "periode": "bulan_tertentu", "bulan": 5}),
+    ("penjualan keyboard saya tahun ini",
+     {"penjual": "saya", "produk": "Keyboard", "periode": "tahun_ini"}),
+    ("total penjualan november", {"penjual": "semua"}),
+    ("siapa penjual terbaik bulan lalu", {"penjual": "semua", "jenis": "per_penjual"}),
+    ("rekap penjualan tim november", {"penjual": "semua"}),
+    ("penjualan dimas bulan lalu", {"penjual": "orang_lain"}),
+    ("transaksi citra tanggal 10 desember", {"penjual": "orang_lain"}),
+    ("penjualan juni sampai juli",
+     {"periode": "rentang", "tanggal_mulai": "2026-06-01", "tanggal_akhir": "2026-07-31",
+      "tanggal_valid": True}),
+    ("bisakah saya melihat rekap penjualan bulan lalu", {"penjual": "semua"}),
+    ("saya mau lihat penjualan minggu ini", {"penjual": "semua"}),
+]
 if __name__ == "__main__":
     main()

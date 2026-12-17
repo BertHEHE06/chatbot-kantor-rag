@@ -200,6 +200,7 @@ class FilterSalesModel(BaseModel):
     jenis: Literal["total", "terlaris", "per_penjual", "detail"]
     jumlah: int
     minta_excel: bool
+    penjual: Literal["semua", "saya", "orang_lain"]
 
 
 class PermintaanSales(BaseModel):
