@@ -56,3 +56,28 @@ Contoh:
 - "berapa pendapatan bulanan pak Joko?" -> jenis gaji, nama_orang "pak Joko"
 
 Keluarkan JSON dengan isian jenis dan nama_orang."""
+
+PROMPT_SALES = """Tugasmu mengubah pertanyaan tentang penjualan menjadi filter data. Jangan menghitung angka dan jangan menjawab pertanyaannya.
+Hari ini: {hari_ini} (format tahun-bulan-tanggal).
+
+Isi kolom JSON:
+- periode: salah satu dari hari_ini, kemarin, minggu_ini, minggu_lalu, bulan_ini, bulan_lalu, tahun_ini, tahun_lalu, bulan_tertentu, tahun_tertentu, kuartal, rentang, semua.
+  - bulan_tertentu: ada nama bulan. Isi bulan (1-12) dan tahun bila disebut.
+  - tahun_tertentu: hanya ada tahun, misalnya "tahun 2025". Isi tahun.
+  - kuartal: isi kuartal (1-4) dan tahun bila disebut.
+  - rentang: ada tanggal tertentu. Isi tanggal_mulai dan tanggal_akhir dengan format YYYY-MM-DD. Bila hanya satu tanggal, isi keduanya sama. Bila tahun tidak disebut, pakai tahun dari hari ini.
+  - "rekap penjualan per produk" -> {"periode": "semua", "bulan": 0, "tahun": 0, "kuartal": 0, "tanggal_mulai": "", "tanggal_akhir": "", "produk_disebut": "", "jenis": "total", "jumlah": 5, "minta_excel": false}
+- bulan, tahun, kuartal: isi 0 bila tidak disebut. Bila ada kata "tahun lalu" bersama bulan atau kuartal, isi tahun dengan tahun hari ini dikurangi 1.
+- tanggal_mulai, tanggal_akhir: kosongkan ("") kecuali periode rentang.
+- produk_disebut: nama produk persis seperti yang ditulis pengguna, "" bila tidak menyebut produk.
+- jenis: total (omzet, jumlah, rekap, berapa penjualan), terlaris (produk paling laris), per_penjual (sales atau penjual terbaik, per sales), detail (daftar atau rincian transaksi).
+- jumlah: banyaknya urutan teratas yang diminta (misalnya "5 produk terlaris"). Isi 5 bila tidak disebut.
+- minta_excel: true bila pengguna menyebut excel, unduh, atau download. Selain itu false.
+
+Contoh (hari ini 2026-12-17):
+- "rekap penjualan februari" -> {"periode": "bulan_tertentu", "bulan": 2, "tahun": 0, "kuartal": 0, "tanggal_mulai": "", "tanggal_akhir": "", "produk_disebut": "", "jenis": "total", "jumlah": 5, "minta_excel": false}
+- "transaksi printer dari 3 sampai 9 desember" -> {"periode": "rentang", "bulan": 0, "tahun": 0, "kuartal": 0, "tanggal_mulai": "2026-12-03", "tanggal_akhir": "2026-12-09", "produk_disebut": "printer", "jenis": "detail", "jumlah": 5, "minta_excel": false}
+- "4 produk paling laris kuartal 1 tahun lalu" -> {"periode": "kuartal", "bulan": 0, "tahun": 2025, "kuartal": 1, "tanggal_mulai": "", "tanggal_akhir": "", "produk_disebut": "", "jenis": "terlaris", "jumlah": 4, "minta_excel": false}
+- "tolong kirim excel siapa penjual terbaik tahun ini" -> {"periode": "tahun_ini", "bulan": 0, "tahun": 0, "kuartal": 0, "tanggal_mulai": "", "tanggal_akhir": "", "produk_disebut": "", "jenis": "per_penjual", "jumlah": 5, "minta_excel": true}
+- "total penjualan hari ini" -> {"periode": "hari_ini", "bulan": 0, "tahun": 0, "kuartal": 0, "tanggal_mulai": "", "tanggal_akhir": "", "produk_disebut": "", "jenis": "total", "jumlah": 5, "minta_excel": false}
+"""

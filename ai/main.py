@@ -6,8 +6,9 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 
 from cari import cari
-from prompts import PROMPT_KLASIFIKASI, PROMPT_SOP, PROMPT_TULIS_ULANG
+from prompts import PROMPT_KLASIFIKASI, PROMPT_SALES, PROMPT_SOP, PROMPT_TULIS_ULANG
 from typing import Literal
+from datetime import datetime
 
 # Satu model untuk dua tugas: menulis ulang pertanyaan dan menjawab dari kutipan SOP.
 # MODEL_TULIS bisa diganti model lain bila ingin memisahkan tugas.
@@ -183,3 +184,75 @@ def klasifikasi(p: Pertanyaan):
     except Exception:
         # Jika gagal, jatuh ke jalur SOP. Aman: dokumen SOP tidak berisi data gaji.
         return {"jenis": "sop", "nama_orang": "", "error": True}
+
+    # ---------------------------------------------------------------- sales
+
+class FilterSalesModel(BaseModel):
+    periode: Literal["hari_ini", "kemarin", "minggu_ini", "minggu_lalu", "bulan_ini",
+                     "bulan_lalu", "tahun_ini", "tahun_lalu", "bulan_tertentu",
+                     "tahun_tertentu", "kuartal", "rentang", "semua"]
+    bulan: int
+    tahun: int
+    kuartal: int
+    tanggal_mulai: str
+    tanggal_akhir: str
+    produk_disebut: str
+    jenis: Literal["total", "terlaris", "per_penjual", "detail"]
+    jumlah: int
+    minta_excel: bool
+
+
+class PermintaanSales(BaseModel):
+    pertanyaan: str
+    hari_ini: str
+    daftar_produk: list[str]
+
+
+def cocokkan_produk(disebut: str, daftar: list[str]) -> str:
+    """Cocokkan kata dari pengguna ke satu produk resmi. Kosong bila tidak ada atau ambigu."""
+    kata = disebut.strip().lower()
+    if not kata:
+        return ""
+    cocok = [p for p in daftar if kata == p.lower()]
+    if not cocok and len(kata) >= 3:
+        cocok = [p for p in daftar if kata in p.lower() or p.lower() in kata]
+    return cocok[0] if len(cocok) == 1 else ""
+
+
+def tanggal_ok(s: str) -> bool:
+    try:
+        datetime.strptime(s, "%Y-%m-%d")
+        return True
+    except ValueError:
+        return False
+
+
+@app.post("/filter-sales")
+def filter_sales(p: PermintaanSales):
+    prompt = PROMPT_SALES.replace("{hari_ini}", p.hari_ini)
+    try:
+        r = ollama.chat(
+            model=MODEL,
+            messages=[
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": p.pertanyaan},
+            ],
+            format=FilterSalesModel.model_json_schema(),
+            think=False,
+            options={"temperature": 0},
+        )
+        hasil = FilterSalesModel.model_validate_json(r["message"]["content"]).model_dump()
+    except Exception as e:  # noqa: BLE001
+        return {"error": True, "pesan": str(e)}
+
+    hasil["produk"] = cocokkan_produk(hasil["produk_disebut"], p.daftar_produk)
+    if hasil["periode"] == "rentang":
+        hasil["tanggal_valid"] = (
+            tanggal_ok(hasil["tanggal_mulai"])
+            and tanggal_ok(hasil["tanggal_akhir"])
+            and hasil["tanggal_mulai"] <= hasil["tanggal_akhir"]
+        )
+    else:
+        hasil["tanggal_valid"] = True
+    hasil["error"] = False
+    return hasil
