@@ -9,11 +9,11 @@ class Pesan extends Model
 {
     protected $table = 'pesan';
 
-    protected $fillable = ['user_id', 'pertanyaan', 'jawaban', 'jenis', 'sumber'];
+    protected $fillable = ['user_id', 'pertanyaan', 'jawaban', 'jenis', 'sumber', 'tabel', 'filter'];
 
     protected function casts(): array
     {
-        return ['sumber' => 'array'];
+        return ['sumber' => 'array', 'tabel' => 'array', 'filter' => 'array'];
     }
 
     public function user(): BelongsTo

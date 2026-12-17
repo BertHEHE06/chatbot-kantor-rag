@@ -3,14 +3,19 @@
 namespace App\Http\Controllers;
 
 use App\Models\Pesan;
+use App\Models\Sale;
 use App\Models\User;
+use App\Support\LaporanSales;
+use App\Support\PeriodeSales;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use InvalidArgumentException;
 
 class ChatController extends Controller
 {
@@ -42,6 +47,8 @@ class ChatController extends Controller
             'jawaban' => $hasil['jawaban'] ?? $hasil['error'],
             'jenis' => $hasil['jenis'],
             'sumber' => $hasil['sumber'],
+            'tabel' => $hasil['tabel'] ?? null,
+            'filter' => $hasil['filter'] ?? null,
         ]);
 
         return response()->json(['pertanyaan' => $pertanyaan] + $hasil);
@@ -68,7 +75,7 @@ class ChatController extends Controller
 
         return match ($jenis) {
             'gaji' => $this->jalurGaji($user, $pertanyaan, $namaOrang),
-            'sales' => $this->jalurSales(),
+            'sales' => $this->jalurSales($user, $pertanyaan),
             'lainnya' => $this->hasil(
                 'lainnya',
                 jawaban: 'Saya hanya bisa membantu soal aturan perusahaan, penjualan, dan gaji sesuai akses Anda.'
@@ -93,14 +100,81 @@ class ChatController extends Controller
         return $this->hasil('sop', jawaban: $res['jawaban'], sumber: $res['sumber'] ?? []);
     }
 
-    private function jalurSales(): array
+    private function jalurSales(User $user, string $pertanyaan): array
     {
         if (! Gate::allows('view-sales')) {
             return $this->hasil('sales', jawaban: 'Maaf, Anda tidak memiliki akses ke data penjualan.');
         }
 
-        // TODO: ambil data penjualan dari MySQL + tabel + Excel
-        return $this->hasil('sales', jawaban: 'Fitur data penjualan segera tersedia.');
+        // Daftar produk dari database, hanya milik tim user. Model memilih dari daftar ini, tidak mengarang.
+        $daftarProduk = Sale::where('team', $user->team)
+            ->distinct()->orderBy('product')->pluck('product')->all();
+
+        try {
+            $res = Http::timeout(120)->post(config('services.ai.url') . '/filter-sales', [
+                'pertanyaan' => $pertanyaan,
+                'hari_ini' => now()->toDateString(),
+                'daftar_produk' => $daftarProduk,
+            ]);
+        } catch (ConnectionException) {
+            return $this->hasil('error', error: 'Layanan AI belum menyala. Jalankan FastAPI di port 8100.');
+        }
+
+        if ($res->failed() || $res->json('error') === true) {
+            return $this->hasil('error', error: 'Gagal memahami pertanyaan penjualan. Coba tulis ulang.');
+        }
+
+        $filter = $res->json();
+
+        // Produk disebut tapi tidak cocok dengan daftar: tanya balik, jangan menebak.
+        if (($filter['produk_disebut'] ?? '') !== '' && ($filter['produk'] ?? '') === '') {
+            return $this->hasil('sales', jawaban: 'Produk "' . $filter['produk_disebut']
+                . '" tidak ditemukan. Produk yang tersedia: ' . implode(', ', $daftarProduk) . '.');
+        }
+
+        if (($filter['periode'] ?? '') === 'rentang' && ($filter['tanggal_valid'] ?? false) !== true) {
+            return $this->hasil('sales', jawaban: 'Tanggal yang Anda sebut belum valid. Coba tulis lengkap, misalnya "penjualan 1 sampai 15 November 2026".');
+        }
+
+        // Nilai kosong (0, '') dibuang supaya dianggap tidak disebut.
+        $untukPeriode = array_filter(
+            Arr::only($filter, ['periode', 'bulan', 'tahun', 'kuartal', 'tanggal_mulai', 'tanggal_akhir']),
+            fn ($v) => $v !== null && $v !== '' && $v !== 0
+        );
+
+        try {
+            $periode = PeriodeSales::hitung($untukPeriode, now());
+        } catch (InvalidArgumentException) {
+            return $this->hasil('sales', jawaban: 'Periode yang Anda sebut belum jelas. Coba sebut bulan dan tahun, misalnya "penjualan November 2026".');
+        }
+
+        // Laravel yang menjalankan query, dengan tim dari akun yang login (bukan dari model).
+        $laporan = LaporanSales::buat(
+            $filter['jenis'] ?? 'total',
+            $user->team,
+            $periode['mulai'],
+            $periode['akhir'],
+            $periode['label'],
+            $filter['produk'] ?? '',
+            (int) ($filter['jumlah'] ?? 5),
+        );
+
+        $tabel = null;
+        if ($laporan['ada_data']) {
+            $tabel = [
+                'kolom' => array_column($laporan['kolom'], 'judul'),
+                'baris' => LaporanSales::formatBaris($laporan),
+                'total_baris' => $laporan['total_baris'],
+            ];
+        }
+
+        // Filter disimpan supaya Excel nanti bisa dibuat ulang dengan hasil yang sama.
+        $simpanFilter = Arr::only($filter, [
+            'periode', 'bulan', 'tahun', 'kuartal', 'tanggal_mulai', 'tanggal_akhir',
+            'produk', 'jenis', 'jumlah', 'minta_excel',
+        ]);
+
+        return $this->hasil('sales', jawaban: $laporan['kalimat'], tabel: $tabel, filter: $simpanFilter);
     }
 
     private function jalurGaji(User $user, string $pertanyaan, string $namaOrang): array
@@ -179,8 +253,22 @@ class ChatController extends Controller
     }
 
     // sumber = null artinya jawaban bukan dari SOP (penjualan, gaji, sapaan, error).
-    private function hasil(string $jenis, ?string $jawaban = null, ?array $sumber = null, ?string $error = null): array
-    {
-        return ['jawaban' => $jawaban, 'sumber' => $sumber, 'jenis' => $jenis, 'error' => $error];
+    // tabel dan filter hanya terisi untuk jawaban sales yang berhasil.
+    private function hasil(
+        string $jenis,
+        ?string $jawaban = null,
+        ?array $sumber = null,
+        ?string $error = null,
+        ?array $tabel = null,
+        ?array $filter = null,
+    ): array {
+        return [
+            'jawaban' => $jawaban,
+            'sumber' => $sumber,
+            'jenis' => $jenis,
+            'error' => $error,
+            'tabel' => $tabel,
+            'filter' => $filter,
+        ];
     }
 }
