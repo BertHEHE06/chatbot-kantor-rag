@@ -53,6 +53,17 @@ TEST_CASES = [
     ("omzet bln lalu brp", {"periode": "bulan_lalu", "jenis": "total"}),
     ("total penjualan", {"periode": "semua", "jenis": "total"}),
     ("penjualan tanggal 31 februari", {"tanggal_valid": False}),
+    ("penjualan 31 februari sampai 5 maret",
+     {"periode": "rentang", "tanggal_mulai": "2026-02-31", "tanggal_akhir": "2026-03-05"}),
+    ("penjualan 1 sampai 30 februari",
+    {"periode": "rentang", "tanggal_mulai": "2026-02-01", "tanggal_akhir": "2026-02-30"}),
+    ("total pnjualan bulan lalu", {"periode": "bulan_lalu", "jenis": "total"}),
+    ("produk terlarus tahun ini", {"periode": "tahun_ini", "jenis": "terlaris"}),
+    ("siapa penjual terbaek bulan ini", {"periode": "bulan_ini", "jenis": "per_penjual"}),
+    ("detail transaksi kmrn", {"periode": "kemarin", "jenis": "detail"}),
+    ("penjualan 1 smpai 15 november 2026",
+     {"periode": "rentang", "tanggal_mulai": "2026-11-01", "tanggal_akhir": "2026-11-15"}),
+    
 ]
 
 

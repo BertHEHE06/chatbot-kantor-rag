@@ -58,14 +58,15 @@ Contoh:
 Keluarkan JSON dengan isian jenis dan nama_orang."""
 
 PROMPT_SALES = """Tugasmu mengubah pertanyaan tentang penjualan menjadi filter data. Jangan menghitung angka dan jangan menjawab pertanyaannya.
-Hari ini: {hari_ini} (format tahun-bulan-tanggal).
+Hari ini: {hari_ini} (format tahun-bulan-tanggal). 
 
 Isi kolom JSON:
 - periode: salah satu dari hari_ini, kemarin, minggu_ini, minggu_lalu, bulan_ini, bulan_lalu, tahun_ini, tahun_lalu, bulan_tertentu, tahun_tertentu, kuartal, rentang, semua.
   - bulan_tertentu: ada nama bulan. Isi bulan (1-12) dan tahun bila disebut.
   - tahun_tertentu: hanya ada tahun, misalnya "tahun 2025". Isi tahun.
   - kuartal: isi kuartal (1-4) dan tahun bila disebut.
-  - rentang: ada tanggal tertentu. Isi tanggal_mulai dan tanggal_akhir dengan format YYYY-MM-DD. Bila hanya satu tanggal, isi keduanya sama. Bila tahun tidak disebut, pakai tahun dari hari ini.
+  - rentang: ada tanggal tertentu. Isi tanggal_mulai dan tanggal_akhir dengan format YYYY-MM-DD. Bila hanya satu tanggal, isi keduanya sama. Bila tahun tidak disebut, pakai tahun dari hari ini. Salin tanggal persis seperti yang ditulis pengguna, termasuk tanggal yang tidak ada di kalender (misalnya 31 Februari ditulis 2026-02-31). Jangan membetulkan, menggeser, atau menghitung ulang tanggal.
+  - "penjualan 30 februari sampai 3 maret" -> {"periode": "rentang", "bulan": 0, "tahun": 0, "kuartal": 0, "tanggal_mulai": "2026-02-30", "tanggal_akhir": "2026-03-03", "produk_disebut": "", "jenis": "total", "jumlah": 5, "minta_excel": false}  
   - "rekap penjualan per produk" -> {"periode": "semua", "bulan": 0, "tahun": 0, "kuartal": 0, "tanggal_mulai": "", "tanggal_akhir": "", "produk_disebut": "", "jenis": "total", "jumlah": 5, "minta_excel": false}
 - bulan, tahun, kuartal: isi 0 bila tidak disebut. Bila ada kata "tahun lalu" bersama bulan atau kuartal, isi tahun dengan tahun hari ini dikurangi 1.
 - tanggal_mulai, tanggal_akhir: kosongkan ("") kecuali periode rentang.
