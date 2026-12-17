@@ -17,8 +17,9 @@ class PeriodeSales
     /**
      * Ubah filter dari FastAPI menjadi rentang tanggal pasti.
      *
-     * @return array{mulai: ?CarbonImmutable, akhir: ?CarbonImmutable, label: string}
+     * @return array{mulai: ?CarbonImmutable, akhir: ?CarbonImmutable, label: string, catatan: string}
      *         mulai dan akhir bernilai null untuk periode "semua".
+     *         catatan terisi bila ada tanggal rentang yang tidak ada di kalender (misalnya 31 Februari).
      *
      * @throws InvalidArgumentException bila bulan, kuartal, atau tanggal tidak valid
      */
@@ -31,7 +32,18 @@ class PeriodeSales
         $kuartal = (int) ($filter['kuartal'] ?? 0);
 
         if ($periode === 'semua') {
-            return ['mulai' => null, 'akhir' => null, 'label' => 'seluruh data'];
+            return ['mulai' => null, 'akhir' => null, 'label' => 'seluruh data', 'catatan' => ''];
+        }
+
+        if ($periode === 'rentang') {
+            [$mulai, $akhir, $catatan] = self::rentang($filter);
+
+            return [
+                'mulai' => $mulai,
+                'akhir' => $akhir,
+                'label' => self::label($mulai, $akhir),
+                'catatan' => $catatan,
+            ];
         }
 
         [$mulai, $akhir] = match ($periode) {
@@ -55,11 +67,10 @@ class PeriodeSales
             'tahun_tertentu' => self::satuTahun(self::cekTahun($tahun)),
             'bulan_tertentu' => self::bulanTertentu($hari, $bulan, $tahun),
             'kuartal' => self::kuartal($hari, $kuartal, $tahun),
-            'rentang' => self::rentang($filter),
             default => throw new InvalidArgumentException("Periode tidak dikenal: {$periode}"),
         };
 
-        return ['mulai' => $mulai, 'akhir' => $akhir, 'label' => self::label($mulai, $akhir)];
+        return ['mulai' => $mulai, 'akhir' => $akhir, 'label' => self::label($mulai, $akhir), 'catatan' => ''];
     }
 
     private static function satuBulan(int $tahun, int $bulan): array
@@ -103,25 +114,67 @@ class PeriodeSales
         return [$awal, $awal->addMonths(2)->endOfMonth()];
     }
 
+    /**
+     * Rentang tanggal dari user. Tanggal yang tidak ada di kalender tidak ditolak,
+     * tetapi dirapikan ke tanggal sah terdekat DI DALAM rentang, disertai catatan.
+     *
+     * @return array{0: CarbonImmutable, 1: CarbonImmutable, 2: string}
+     */
     private static function rentang(array $filter): array
     {
-        $mulai = self::tanggal((string) ($filter['tanggal_mulai'] ?? ''));
-        $akhir = self::tanggal((string) ($filter['tanggal_akhir'] ?? ''));
+        [$mulai, $catatanMulai] = self::titik((string) ($filter['tanggal_mulai'] ?? ''), true);
+        [$akhir, $catatanAkhir] = self::titik((string) ($filter['tanggal_akhir'] ?? ''), false);
+
         if ($mulai > $akhir) {
             throw new InvalidArgumentException('Tanggal mulai lebih besar dari tanggal akhir.');
         }
 
-        return [$mulai, $akhir];
+        return [$mulai, $akhir, implode(' ', array_filter([$catatanMulai, $catatanAkhir]))];
     }
 
-    private static function tanggal(string $teks): CarbonImmutable
+    /**
+     * Satu ujung rentang. Bila harinya tidak ada di bulan itu (31 Februari):
+     * ujung awal maju ke tanggal 1 bulan berikutnya, ujung akhir mundur ke akhir bulan itu.
+     *
+     * @return array{0: CarbonImmutable, 1: ?string} tanggal dan catatan (null bila tanggal sah)
+     */
+    private static function titik(string $teks, bool $awal): array
     {
-        $d = \DateTimeImmutable::createFromFormat('!Y-m-d', $teks);
-        if ($d === false || $d->format('Y-m-d') !== $teks) {
+        [$tahun, $bulan, $hari] = self::pecahTanggal($teks);
+        $tanggalSatu = CarbonImmutable::create($tahun, $bulan, 1)->startOfDay();
+
+        if ($hari <= $tanggalSatu->daysInMonth) {
+            return [CarbonImmutable::create($tahun, $bulan, $hari)->startOfDay(), null];
+        }
+
+        $asal = $hari . ' ' . self::BULAN[$bulan] . ' ' . $tahun;
+        if ($awal) {
+            $hasil = $tanggalSatu->addMonthNoOverflow();
+
+            return [$hasil, "Maaf, {$asal} tidak ada, jadi dihitung mulai " . self::tulis($hasil) . '.'];
+        }
+
+        $hasil = $tanggalSatu->endOfMonth()->startOfDay();
+
+        return [$hasil, "Maaf, {$asal} tidak ada, jadi dihitung sampai " . self::tulis($hasil) . '.'];
+    }
+
+    /**
+     * Pecah "YYYY-MM-DD" menjadi [tahun, bulan, hari]. Bulan harus 1-12 dan hari 1-31,
+     * tetapi hari boleh tidak ada di bulan itu (ditangani titik()).
+     */
+    private static function pecahTanggal(string $teks): array
+    {
+        if (! preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $teks, $p)) {
+            throw new InvalidArgumentException("Tanggal tidak valid: {$teks}");
+        }
+        $bulan = (int) $p[2];
+        $hari = (int) $p[3];
+        if ($bulan < 1 || $bulan > 12 || $hari < 1 || $hari > 31) {
             throw new InvalidArgumentException("Tanggal tidak valid: {$teks}");
         }
 
-        return CarbonImmutable::instance($d);
+        return [self::cekTahun((int) $p[1]), $bulan, $hari];
     }
 
     private static function cekTahun(int $tahun): int
@@ -136,6 +189,11 @@ class PeriodeSales
     private static function namaBulan(CarbonImmutable $d): string
     {
         return self::BULAN[$d->month];
+    }
+
+    private static function tulis(CarbonImmutable $d): string
+    {
+        return $d->day . ' ' . self::namaBulan($d) . ' ' . $d->year;
     }
 
     private static function label(CarbonImmutable $m, CarbonImmutable $a): string

@@ -119,7 +119,7 @@ class PeriodeSalesTest extends TestCase
             ['periode' => 'bulan_tertentu', 'bulan' => 13],
             ['periode' => 'bulan_tertentu', 'bulan' => 0],
             ['periode' => 'kuartal', 'kuartal' => 5],
-            ['periode' => 'rentang', 'tanggal_mulai' => '2026-02-31', 'tanggal_akhir' => '2026-03-02'],
+            ['periode' => 'rentang', 'tanggal_mulai' => '2026-13-31', 'tanggal_akhir' => '2026-03-02'],
             ['periode' => 'rentang', 'tanggal_mulai' => '2026-12-15', 'tanggal_akhir' => '2026-12-10'],
             ['periode' => 'rentang', 'tanggal_mulai' => '', 'tanggal_akhir' => ''],
             ['periode' => 'aneh'],

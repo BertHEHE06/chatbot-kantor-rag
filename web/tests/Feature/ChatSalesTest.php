@@ -122,10 +122,35 @@ class ChatSalesTest extends TestCase
         $this->assertStringContainsString('Router WiFi', $jawaban);
     }
 
-    public function test_tanggal_tidak_valid_diminta_diulang(): void
+    public function test_tanggal_bukan_tanggal_sama_sekali_diminta_diulang(): void
     {
         $user = $this->buatUser('staff', 'sales');
         $this->isiData($user);
+        $this->fakeAi([
+            'periode' => 'rentang',
+            'tanggal_mulai' => '2026-13-05',
+            'tanggal_akhir' => '2026-13-10',
+            'tanggal_valid' => false,
+        ]);
+
+        $this->tanya($user, 'penjualan tanggal 5 bulan 13')
+            ->assertOk()
+            ->assertJsonPath('tabel', null)
+            ->assertJsonPath('jawaban', 'Tanggal yang Anda sebut belum valid. Coba tulis lengkap, misalnya "penjualan 1 sampai 15 November 2026".');
+    }
+
+    public function test_tanggal_tidak_ada_diberi_catatan_lalu_data_ditampilkan(): void
+    {
+        $user = $this->buatUser('staff', 'sales');
+        Sale::create([
+            'sale_date' => '2026-03-02',
+            'product' => 'Printer',
+            'quantity' => 2,
+            'unit_price' => 2400000,
+            'total' => 4800000,
+            'team' => 'sales',
+            'user_id' => $user->id,
+        ]);
         $this->fakeAi([
             'periode' => 'rentang',
             'tanggal_mulai' => '2026-02-31',
@@ -135,8 +160,12 @@ class ChatSalesTest extends TestCase
 
         $this->tanya($user, 'penjualan 31 februari sampai 5 maret')
             ->assertOk()
-            ->assertJsonPath('tabel', null)
-            ->assertJsonPath('jawaban', 'Tanggal yang Anda sebut belum valid. Coba tulis lengkap, misalnya "penjualan 1 sampai 15 November 2026".');
+            ->assertJsonPath(
+                'jawaban',
+                "Catatan: maaf, 31 Februari 2026 tidak ada, jadi dihitung mulai 1 Maret 2026.\n\n"
+                . 'Total penjualan 1–5 Maret 2026: Rp 4.800.000 dari 1 transaksi (2 unit).'
+            )
+            ->assertJsonPath('tabel.total_baris', 1);
     }
 
     public function test_periode_tidak_valid_tidak_menjadi_error_500(): void

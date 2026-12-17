@@ -132,19 +132,21 @@ class ChatController extends Controller
                 . '" tidak ditemukan. Produk yang tersedia: ' . implode(', ', $daftarProduk) . '.');
         }
 
-        if (($filter['periode'] ?? '') === 'rentang' && ($filter['tanggal_valid'] ?? false) !== true) {
-            return $this->hasil('sales', jawaban: 'Tanggal yang Anda sebut belum valid. Coba tulis lengkap, misalnya "penjualan 1 sampai 15 November 2026".');
-        }
-
         // Nilai kosong (0, '') dibuang supaya dianggap tidak disebut.
         $untukPeriode = array_filter(
             Arr::only($filter, ['periode', 'bulan', 'tahun', 'kuartal', 'tanggal_mulai', 'tanggal_akhir']),
             fn ($v) => $v !== null && $v !== '' && $v !== 0
         );
 
+        // Tanggal rentang yang tidak ada di kalender (31 Februari) dirapikan oleh PeriodeSales
+        // dan menghasilkan catatan. Yang benar-benar bukan tanggal melempar error.
         try {
             $periode = PeriodeSales::hitung($untukPeriode, now());
         } catch (InvalidArgumentException) {
+            if (($filter['periode'] ?? '') === 'rentang') {
+                return $this->hasil('sales', jawaban: 'Tanggal yang Anda sebut belum valid. Coba tulis lengkap, misalnya "penjualan 1 sampai 15 November 2026".');
+            }
+
             return $this->hasil('sales', jawaban: 'Periode yang Anda sebut belum jelas. Coba sebut bulan dan tahun, misalnya "penjualan November 2026".');
         }
 
@@ -168,13 +170,18 @@ class ChatController extends Controller
             ];
         }
 
+        // Diawali "Catatan:" (bukan "Maaf") supaya tampilan chat tidak menganggapnya penolakan akses.
+        $kalimat = $periode['catatan'] !== ''
+            ? 'Catatan: ' . lcfirst($periode['catatan']) . "\n\n" . $laporan['kalimat']
+            : $laporan['kalimat'];
+
         // Filter disimpan supaya Excel nanti bisa dibuat ulang dengan hasil yang sama.
         $simpanFilter = Arr::only($filter, [
             'periode', 'bulan', 'tahun', 'kuartal', 'tanggal_mulai', 'tanggal_akhir',
             'produk', 'jenis', 'jumlah', 'minta_excel',
         ]);
 
-        return $this->hasil('sales', jawaban: $laporan['kalimat'], tabel: $tabel, filter: $simpanFilter);
+        return $this->hasil('sales', jawaban: $kalimat, tabel: $tabel, filter: $simpanFilter);
     }
 
     private function jalurGaji(User $user, string $pertanyaan, string $namaOrang): array
