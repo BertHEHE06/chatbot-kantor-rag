@@ -5,8 +5,10 @@ namespace App\Http\Controllers;
 use App\Models\Pesan;
 use App\Models\Sale;
 use App\Models\User;
+use App\Support\ExcelSales;
 use App\Support\LaporanSales;
 use App\Support\PeriodeSales;
+use Carbon\CarbonInterface;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -15,7 +17,10 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ChatController extends Controller
 {
@@ -52,6 +57,45 @@ class ChatController extends Controller
         ]);
 
         return response()->json(['pertanyaan' => $pertanyaan] + $hasil);
+    }
+
+    // Unduh Excel dari pesan sales yang tersimpan. Data dibuat ulang dari filter tersimpan,
+    // dengan tim dari akun yang login (bukan dari data pesan).
+    public function unduhExcel(Request $request, Pesan $pesan): StreamedResponse
+    {
+        $user = $request->user();
+
+        // Pesan orang lain dijawab 404 (bukan 403) supaya tidak membocorkan bahwa pesan itu ada.
+        abort_unless($pesan->user_id === $user->id, 404);
+        abort_unless($pesan->jenis === 'sales' && ! empty($pesan->filter), 404);
+        abort_unless(Gate::allows('view-sales'), 403);
+
+        $filter = $pesan->filter;
+
+        try {
+            // "Hari ini" adalah saat pertanyaan diajukan, bukan saat file diunduh.
+            $periode = $this->hitungPeriode($filter, $pesan->created_at->toImmutable());
+        } catch (InvalidArgumentException) {
+            abort(404);
+        }
+
+        $excel = ExcelSales::buat(
+            $user->team,
+            $periode['mulai'],
+            $periode['akhir'],
+            $periode['label'],
+            $filter['produk'] ?? '',
+        );
+
+        $nama = 'penjualan-' . Str::slug($periode['label']) . '.xlsx';
+
+        return response()->streamDownload(
+            function () use ($excel) {
+                (new Xlsx($excel))->save('php://output');
+            },
+            $nama,
+            ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']
+        );
     }
 
     // Klasifikasi, routing, dan pengecekan hak akses (selalu di Laravel, bukan di model).
@@ -132,16 +176,10 @@ class ChatController extends Controller
                 . '" tidak ditemukan. Produk yang tersedia: ' . implode(', ', $daftarProduk) . '.');
         }
 
-        // Nilai kosong (0, '') dibuang supaya dianggap tidak disebut.
-        $untukPeriode = array_filter(
-            Arr::only($filter, ['periode', 'bulan', 'tahun', 'kuartal', 'tanggal_mulai', 'tanggal_akhir']),
-            fn ($v) => $v !== null && $v !== '' && $v !== 0
-        );
-
         // Tanggal rentang yang tidak ada di kalender (31 Februari) dirapikan oleh PeriodeSales
         // dan menghasilkan catatan. Yang benar-benar bukan tanggal melempar error.
         try {
-            $periode = PeriodeSales::hitung($untukPeriode, now());
+            $periode = $this->hitungPeriode($filter, now());
         } catch (InvalidArgumentException) {
             if (($filter['periode'] ?? '') === 'rentang') {
                 return $this->hasil('sales', jawaban: 'Tanggal yang Anda sebut belum valid. Coba tulis lengkap, misalnya "penjualan 1 sampai 15 November 2026".');
@@ -175,13 +213,25 @@ class ChatController extends Controller
             ? 'Catatan: ' . lcfirst($periode['catatan']) . "\n\n" . $laporan['kalimat']
             : $laporan['kalimat'];
 
-        // Filter disimpan supaya Excel nanti bisa dibuat ulang dengan hasil yang sama.
+        // Filter disimpan supaya Excel bisa dibuat ulang dengan hasil yang sama.
         $simpanFilter = Arr::only($filter, [
             'periode', 'bulan', 'tahun', 'kuartal', 'tanggal_mulai', 'tanggal_akhir',
             'produk', 'jenis', 'jumlah', 'minta_excel',
         ]);
 
         return $this->hasil('sales', jawaban: $kalimat, tabel: $tabel, filter: $simpanFilter);
+    }
+
+    // Periode dari filter hasil model; dipakai saat menjawab di chat dan saat membuat Excel.
+    // Nilai kosong (0, '') dibuang supaya dianggap tidak disebut.
+    private function hitungPeriode(array $filter, CarbonInterface $hariIni): array
+    {
+        $untukPeriode = array_filter(
+            Arr::only($filter, ['periode', 'bulan', 'tahun', 'kuartal', 'tanggal_mulai', 'tanggal_akhir']),
+            fn ($v) => $v !== null && $v !== '' && $v !== 0
+        );
+
+        return PeriodeSales::hitung($untukPeriode, $hariIni);
     }
 
     private function jalurGaji(User $user, string $pertanyaan, string $namaOrang): array
