@@ -251,7 +251,7 @@ class ChatController extends Controller
         $tolak = $this->hasil('gaji', jawaban: 'Maaf, Anda tidak memiliki akses ke informasi gaji yang diminta.');
 
         // "Saya" hanya bisa berarti akun yang login, tidak pernah orang lain.
-        $diriSendiri = $this->tentangDiriSendiri($namaOrang, $pertanyaan);
+        $diriSendiri = $this->tentangDiriSendiri($user, $namaOrang, $pertanyaan);
         $targets = $diriSendiri ? collect([$user]) : $this->cariTarget($namaOrang, $pertanyaan);
 
         // Ditolak jika target tidak ketemu, atau ada SATU saja target yang tidak boleh dilihat.
@@ -289,16 +289,32 @@ class ChatController extends Controller
     }
 
     // Apakah pertanyaan gaji ini tentang penanya sendiri? Dari isian classifier, atau dari kalimat
-    // bila classifier tidak menyebut nama siapa pun.
-    private function tentangDiriSendiri(string $namaOrang, string $pertanyaan): bool
+    // bila classifier tidak menyebut nama siapa pun. Kalimat yang juga menyebut kelompok (staff it,
+    // manager) atau nama orang lain BUKAN gaji sendiri murni: jangan diam-diam menjawab sebagian.
+    private function tentangDiriSendiri(User $user, string $namaOrang, string $pertanyaan): bool
     {
         $n = mb_strtolower(trim($namaOrang));
+        $kalimat = mb_strtolower($pertanyaan);
 
-        if (in_array($n, ['saya', 'aku', 'gue', 'gw', 'diri saya', 'saya sendiri', 'diri sendiri'], true)) {
-            return true;
+        $menyebutSaya = in_array($n, ['saya', 'aku', 'gue', 'gw', 'diri saya', 'saya sendiri', 'diri sendiri'], true)
+            || ($n === '' && preg_match('/\b(saya|aku|gue|gw)\b/u', $kalimat) === 1);
+
+        if (! $menyebutSaya) {
+            return false;
         }
 
-        return $n === '' && preg_match('/\b(saya|aku|gue|gw)\b/u', mb_strtolower($pertanyaan)) === 1;
+        return $this->cariKelompok($pertanyaan) === null && ! $this->menyebutOrangLain($user, $kalimat);
+    }
+
+    // Apakah kalimat menyebut nama depan user lain (minimal 3 huruf)?
+    private function menyebutOrangLain(User $user, string $kalimat): bool
+    {
+        return User::where('id', '!=', $user->id)->pluck('name')->contains(function (string $nama) use ($kalimat) {
+            $depan = mb_strtolower(Str::before(trim($nama), ' '));
+
+            return mb_strlen($depan) >= 3
+                && preg_match('/\b' . preg_quote($depan, '/') . '\b/u', $kalimat) === 1;
+        });
     }
 
     private function cariTarget(string $nama, string $pertanyaan): Collection
