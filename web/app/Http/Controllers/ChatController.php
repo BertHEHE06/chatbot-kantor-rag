@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Pesan;
 use App\Models\Sale;
+use App\Models\Salary;
 use App\Models\User;
 use App\Support\ExcelSales;
 use App\Support\LaporanSales;
@@ -16,7 +17,6 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
@@ -247,23 +247,58 @@ class ChatController extends Controller
 
     private function jalurGaji(User $user, string $pertanyaan, string $namaOrang): array
     {
-        $targets = $this->cariTarget($namaOrang, $pertanyaan);
+        // Pesan sama untuk "tidak ketemu" dan "tidak boleh", supaya tidak membocorkan siapa saja yang ada.
+        $tolak = $this->hasil('gaji', jawaban: 'Maaf, Anda tidak memiliki akses ke informasi gaji yang diminta.');
 
-        // Log sementara untuk debugging (storage/logs/laravel.log)
-        Log::info('gaji', [
-            'user' => $user->email,
-            'nama_orang' => $namaOrang,
-            'target' => $targets->pluck('email')->all(),
-        ]);
+        // "Saya" hanya bisa berarti akun yang login, tidak pernah orang lain.
+        $diriSendiri = $this->tentangDiriSendiri($namaOrang, $pertanyaan);
+        $targets = $diriSendiri ? collect([$user]) : $this->cariTarget($namaOrang, $pertanyaan);
 
         // Ditolak jika target tidak ketemu, atau ada SATU saja target yang tidak boleh dilihat.
-        // Pesan sengaja sama supaya tidak membocorkan siapa saja yang ada di sistem.
         if ($targets->isEmpty() || $targets->contains(fn ($t) => Gate::denies('view-salary', $t))) {
-            return $this->hasil('gaji', jawaban: 'Maaf, Anda tidak memiliki akses ke informasi gaji yang diminta.');
+            return $tolak;
         }
 
-        // TODO: ambil gaji $targets dari MySQL (tanpa melibatkan model)
-        return $this->hasil('gaji', jawaban: 'Fitur gaji segera tersedia.');
+        // Angka diambil dari MySQL oleh Laravel, model tidak terlibat.
+        $gaji = Salary::whereIn('user_id', $targets->pluck('id'))->pluck('amount', 'user_id');
+        $tampil = fn (User $t): ?string => $gaji->has($t->id)
+            ? LaporanSales::rupiah((int) round((float) $gaji[$t->id]))
+            : null;
+
+        if ($targets->count() === 1) {
+            $target = $targets->first();
+            $sebut = $diriSendiri ? 'Anda' : $target->name;
+            $angka = $tampil($target);
+
+            return $this->hasil('gaji', jawaban: $angka === null
+                ? "Data gaji {$sebut} belum tersedia."
+                : "Gaji {$sebut}: {$angka}.");
+        }
+
+        $baris = $targets
+            ->sortBy(fn (User $t) => mb_strtolower($t->name))
+            ->map(fn (User $t) => [$t->name, $tampil($t) ?? '-'])
+            ->values()
+            ->all();
+
+        return $this->hasil(
+            'gaji',
+            jawaban: 'Ada ' . count($baris) . ' orang yang gajinya Anda minta.',
+            tabel: ['kolom' => ['Nama', 'Gaji'], 'baris' => $baris, 'total_baris' => count($baris)],
+        );
+    }
+
+    // Apakah pertanyaan gaji ini tentang penanya sendiri? Dari isian classifier, atau dari kalimat
+    // bila classifier tidak menyebut nama siapa pun.
+    private function tentangDiriSendiri(string $namaOrang, string $pertanyaan): bool
+    {
+        $n = mb_strtolower(trim($namaOrang));
+
+        if (in_array($n, ['saya', 'aku', 'gue', 'gw', 'diri saya', 'saya sendiri', 'diri sendiri'], true)) {
+            return true;
+        }
+
+        return $n === '' && preg_match('/\b(saya|aku|gue|gw)\b/u', mb_strtolower($pertanyaan)) === 1;
     }
 
     private function cariTarget(string $nama, string $pertanyaan): Collection

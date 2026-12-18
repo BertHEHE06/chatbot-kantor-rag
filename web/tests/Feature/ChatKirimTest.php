@@ -84,7 +84,8 @@ class ChatKirimTest extends TestCase
 
         $this->tanya($manager, 'gaji staff sales berapa')
             ->assertOk()
-            ->assertJson(['jenis' => 'gaji', 'jawaban' => 'Fitur gaji segera tersedia.']);
+            ->assertJson(['jenis' => 'gaji'])
+            ->assertJsonMissing(['jawaban' => self::TOLAK_GAJI]);
     }
 
     public function test_pertanyaan_gaji_tanpa_target_ditolak(): void
@@ -92,7 +93,7 @@ class ChatKirimTest extends TestCase
         $user = $this->buatUser('staff', 'sales');
         $this->fakeAi(['jenis' => 'gaji', 'nama_orang' => '']);
 
-        $this->tanya($user, 'gaji saya berapa')
+        $this->tanya($user, 'gaji berapa')
             ->assertOk()
             ->assertJson(['jenis' => 'gaji', 'jawaban' => self::TOLAK_GAJI]);
     }
