@@ -133,7 +133,7 @@
             // Tabel dan tombol Excel hanya ada untuk jawaban sales yang punya data
             if (p.tabel) {
                 isi.appendChild(tabelHasil(p.tabel));
-                if (p.pesan_id) {
+                if (p.jenis === 'sales' && p.pesan_id) {
                     isi.appendChild(tombolExcel(p.pesan_id));
                 }
             }
