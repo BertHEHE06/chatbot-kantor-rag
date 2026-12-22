@@ -162,4 +162,31 @@ class ChatKonteksTest extends TestCase
             ->assertJsonPath('tabel', null);
         $this->assertStringNotContainsString('Rp', $r->getContent());
     }
+
+    public function test_nama_dari_konteks_tidak_dipakai_untuk_gaji(): void
+    {
+        $citra = User::factory()->create(['name' => 'Citra', 'role' => 'staff', 'team' => 'sales']);
+        Salary::create(['user_id' => $citra->id, 'amount' => 6500000]);
+        $this->simpan($this->budi, 'total penjualan bu citra kemarin', 'sales');
+        $this->fakeSemua('gaji', 'bu citra');
+
+        $r = $this->tanya($this->budi, 'gaji dia berapa?');
+
+        $r->assertOk()
+            ->assertJsonPath('jawaban', 'Maaf, Anda tidak memiliki akses ke informasi gaji yang diminta.')
+            ->assertJsonPath('tabel', null);
+        $this->assertStringNotContainsString('Rp', $r->getContent());
+    }
+
+    public function test_nama_yang_disebut_di_pertanyaan_sekarang_tetap_dijawab(): void
+    {
+        $citra = User::factory()->create(['name' => 'Citra', 'role' => 'staff', 'team' => 'sales']);
+        Salary::create(['user_id' => $citra->id, 'amount' => 6500000]);
+        $this->simpan($this->budi, 'total penjualan bu citra kemarin', 'sales');
+        $this->fakeSemua('gaji', 'bu citra');
+
+        $r = $this->tanya($this->budi, 'gaji bu citra berapa?');
+
+        $r->assertOk()->assertJsonPath('jawaban', 'Gaji Citra: Rp 6.500.000.');
+    }
 }

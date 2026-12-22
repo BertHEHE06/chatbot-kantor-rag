@@ -24,6 +24,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ChatController extends Controller
 {
+    private const POLA_KELOMPOK_SAYA = '/\b(staff|staf|tim|bawahan|anak buah)\s+(saya|aku|gue|gw)\b/u';
+
     public function index()
     {
         Gate::authorize('use-chat');
@@ -44,6 +46,7 @@ class ChatController extends Controller
         $pertanyaan = $data['pertanyaan'];
         $user = $request->user();
 
+        // Konteks diambil SEBELUM pertanyaan ini disimpan, supaya pertanyaan sekarang tidak ikut.
         $riwayat = $this->riwayatKonteks($user);
         $hasil = $this->proses($user, $pertanyaan, $riwayat);
 
@@ -101,12 +104,28 @@ class ChatController extends Controller
         );
     }
 
+    // Dua pertanyaan terakhir milik user ini yang berjenis sop atau sales, urut lama ke baru. Hanya teks
+    // pertanyaan (bukan jawaban), dipotong 200 karakter. Gaji, error, dan lainnya tidak ikut: model tidak
+    // boleh menebak target gaji dari percakapan sebelumnya.
+    private function riwayatKonteks(User $user): array
+    {
+        return $user->pesan()
+            ->whereIn('jenis', ['sop', 'sales'])
+            ->orderByDesc('id')
+            ->limit(2)
+            ->pluck('pertanyaan')
+            ->reverse()
+            ->values()
+            ->map(fn (string $p) => mb_substr($p, 0, 200))
+            ->all();
+    }
+
     // Klasifikasi, routing, dan pengecekan hak akses (selalu di Laravel, bukan di model).
     private function proses(User $user, string $pertanyaan, array $riwayat): array
     {
         try {
             $k = Http::timeout(120)
-                ->post(config('services.ai.url') . '/klasifikasi', ['teks' => $pertanyaan, 'riwayat' => $riwayat]);;
+                ->post(config('services.ai.url') . '/klasifikasi', ['teks' => $pertanyaan, 'riwayat' => $riwayat]);
         } catch (ConnectionException) {
             return $this->hasil('error', error: 'Layanan AI belum menyala. Jalankan FastAPI di port 8100.');
         }
@@ -121,7 +140,7 @@ class ChatController extends Controller
         }
 
         return match ($jenis) {
-            'gaji' => $this->jalurGaji($user, $pertanyaan, $namaOrang),
+            'gaji' => $this->jalurGaji($user, $pertanyaan, $namaOrang, $riwayat),
             'sales' => $this->jalurSales($user, $pertanyaan, $riwayat),
             'lainnya' => $this->hasil(
                 'lainnya',
@@ -235,19 +254,6 @@ class ChatController extends Controller
         return $this->hasil('sales', jawaban: $kalimat, tabel: $tabel, filter: $simpanFilter);
     }
 
-    private function riwayatKonteks(User $user): array
-    {
-        return $user->pesan()
-            ->whereIn('jenis', ['sop', 'sales'])
-            ->orderByDesc('id')
-            ->limit(2)
-            ->pluck('pertanyaan')
-            ->reverse()
-            ->values()
-            ->map(fn (string $p) => mb_substr($p, 0, 200))
-            ->all();
-    }
-
     // Periode dari filter hasil model; dipakai saat menjawab di chat dan saat membuat Excel.
     // Nilai kosong (0, '') dibuang supaya dianggap tidak disebut.
     private function hitungPeriode(array $filter, CarbonInterface $hariIni): array
@@ -260,10 +266,16 @@ class ChatController extends Controller
         return PeriodeSales::hitung($untukPeriode, $hariIni);
     }
 
-    private function jalurGaji(User $user, string $pertanyaan, string $namaOrang): array
+    private function jalurGaji(User $user, string $pertanyaan, string $namaOrang, array $riwayat = []): array
     {
         // Pesan sama untuk "tidak ketemu" dan "tidak boleh", supaya tidak membocorkan siapa saja yang ada.
         $tolak = $this->hasil('gaji', jawaban: 'Maaf, Anda tidak memiliki akses ke informasi gaji yang diminta.');
+
+        // Nama target hanya boleh berasal dari kalimat sekarang. Nama yang cuma ada di pertanyaan
+        // sebelumnya (tebakan model dari konteks, mis. "gaji dia") ditolak.
+        if ($this->namaHanyaDariKonteks($namaOrang, $pertanyaan, $riwayat)) {
+            return $tolak;
+        }
 
         // "Saya" hanya bisa berarti akun yang login, tidak pernah orang lain.
         $diriSendiri = $this->tentangDiriSendiri($user, $namaOrang, $pertanyaan);
@@ -304,6 +316,28 @@ class ChatController extends Controller
         );
     }
 
+    // Benar bila ada kata di nama_orang yang muncul di pertanyaan sebelumnya tetapi tidak di kalimat sekarang.
+    private function namaHanyaDariKonteks(string $namaOrang, string $pertanyaan, array $riwayat): bool
+    {
+        $konteks = mb_strtolower(implode(' ', $riwayat));
+        $kalimat = mb_strtolower($pertanyaan);
+        $abaikan = ['pak', 'bapak', 'bu', 'ibu', 'mas', 'mbak', 'dan', 'saya', 'aku', 'gue'];
+
+        foreach (preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($namaOrang), -1, PREG_SPLIT_NO_EMPTY) as $kata) {
+            if (mb_strlen($kata) < 3 || in_array($kata, $abaikan, true)) {
+                continue;
+            }
+
+            $pola = '/\b' . preg_quote($kata, '/') . '\b/u';
+
+            if (preg_match($pola, $kalimat) !== 1 && preg_match($pola, $konteks) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // Apakah pertanyaan gaji ini tentang penanya sendiri? Dari isian classifier, atau dari kalimat
     // bila classifier tidak menyebut nama siapa pun. Kalimat yang juga menyebut kelompok (staff it,
     // manager) atau nama orang lain BUKAN gaji sendiri murni: jangan diam-diam menjawab sebagian.
@@ -320,6 +354,32 @@ class ChatController extends Controller
         }
 
         return $this->cariKelompok($pertanyaan) === null && ! $this->menyebutOrangLain($user, $kalimat);
+    }
+
+    // "staff saya", "tim saya", "bawahan saya": orang di tim penanya sendiri. Hanya manager yang punya
+    // bawahan. Kalimat yang juga menyebut hal lain (saya sendiri, nama lain, kelompok lain) tidak dijawab
+    // sebagian: hasilnya kosong, sehingga ditolak. Null berarti kalimat tidak memakai pola ini.
+    private function kelompokSaya(User $user, string $namaOrang, string $pertanyaan): ?Collection
+    {
+        $kalimat = mb_strtolower($namaOrang . ' ' . $pertanyaan);
+
+        if (preg_match(self::POLA_KELOMPOK_SAYA, $kalimat) !== 1) {
+            return null;
+        }
+
+        $sisa = preg_replace(self::POLA_KELOMPOK_SAYA, ' ', $kalimat);
+
+        if (preg_match('/\b(saya|aku|gue|gw)\b/u', $sisa) === 1
+            || $this->cariKelompok($sisa) !== null
+            || $this->menyebutOrangLain($user, $sisa)
+            || $user->role !== 'manager') {
+            return collect();
+        }
+
+        return User::where('team', $user->team)
+            ->where('id', '!=', $user->id)
+            ->where('role', 'staff')
+            ->get();
     }
 
     // Apakah kalimat menyebut nama depan user lain (minimal 3 huruf)?
@@ -385,33 +445,6 @@ class ChatController extends Controller
         }
 
         return $q->limit(50)->get();
-    }
-        private const POLA_KELOMPOK_SAYA = '/\b(staff|staf|tim|bawahan|anak buah)\s+(saya|aku|gue|gw)\b/u';
-
-    // "staff saya", "tim saya", "bawahan saya": orang di tim penanya sendiri. Hanya manager yang punya
-    // bawahan. Kalimat yang juga menyebut hal lain (saya sendiri, nama lain, kelompok lain) tidak dijawab
-    // sebagian: hasilnya kosong, sehingga ditolak. Null berarti kalimat tidak memakai pola ini.
-    private function kelompokSaya(User $user, string $namaOrang, string $pertanyaan): ?Collection
-    {
-        $kalimat = mb_strtolower($namaOrang . ' ' . $pertanyaan);
-
-        if (preg_match(self::POLA_KELOMPOK_SAYA, $kalimat) !== 1) {
-            return null;
-        }
-
-        $sisa = preg_replace(self::POLA_KELOMPOK_SAYA, ' ', $kalimat);
-
-        if (preg_match('/\b(saya|aku|gue|gw)\b/u', $sisa) === 1
-            || $this->cariKelompok($sisa) !== null
-            || $this->menyebutOrangLain($user, $sisa)
-            || $user->role !== 'manager') {
-            return collect();
-        }
-
-        return User::where('team', $user->team)
-            ->where('id', '!=', $user->id)
-            ->where('role', 'staff')
-            ->get();
     }
 
     // sumber = null artinya jawaban bukan dari SOP (penjualan, gaji, sapaan, error).

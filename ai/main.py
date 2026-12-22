@@ -23,6 +23,7 @@ app = FastAPI()
 
 class Pertanyaan(BaseModel):
     teks: str
+    riwayat: list[str] = []
 
 
 class DuaTeks(BaseModel):
@@ -33,6 +34,23 @@ class DuaTeks(BaseModel):
 class JawabanSOP(BaseModel):
     jawaban: str
     nomor_kutipan: list[int]
+
+
+def riwayat_bersih(riwayat: list[str]) -> list[str]:
+    """Paling banyak 2 pertanyaan sebelumnya, tanpa yang kosong, dipotong 200 karakter."""
+    return [r.strip()[:200] for r in riwayat if r.strip()][-2:]
+
+
+def dengan_riwayat(teks: str, riwayat: list[str], awalan: str = "") -> str:
+    """Pertanyaan sekarang. Bila ada pertanyaan sebelumnya, ditaruh di depan hanya untuk memahami kata rujukan."""
+    sebelumnya = riwayat_bersih(riwayat)
+    if not sebelumnya:
+        return awalan + teks
+    daftar = "\n".join(f"- {r}" for r in sebelumnya)
+    return (
+        f"Pertanyaan sebelumnya (hanya untuk memahami kata rujukan):\n{daftar}\n\n"
+        f"Pertanyaan sekarang: {teks}"
+    )
 
 
 # ---------------------------------------------------------------- dasar
@@ -69,13 +87,13 @@ def mirip(d: DuaTeks):
 # ---------------------------------------------------------------- tanya SOP
 
 
-def tulis_ulang(teks: str) -> str:
+def tulis_ulang(teks: str, riwayat: list[str] | None = None) -> str:
     try:
         r = ollama.chat(
             model=MODEL_TULIS,
             messages=[
                 {"role": "system", "content": PROMPT_TULIS_ULANG},
-                {"role": "user", "content": teks},
+                {"role": "user", "content": dengan_riwayat(teks, riwayat or [])},
             ],
             think=False,
             options={"temperature": 0, "num_predict": 60},
@@ -110,7 +128,7 @@ def bersihkan(teks: str) -> str:
 
 @app.post("/tanya-sop")
 def tanya_sop(p: Pertanyaan):
-    ulang = tulis_ulang(p.teks)
+    ulang = tulis_ulang(p.teks, p.riwayat)
     hasil = cari_gabung(p.teks, ulang, k=5)
 
     dibaca = [f"{m['nomor']} - {m['label']} ({j:.2f})" for m, _, j in hasil]
@@ -131,7 +149,11 @@ def tanya_sop(p: Pertanyaan):
         model=MODEL,
         messages=[
             {"role": "system", "content": PROMPT_SOP},
-            {"role": "user", "content": f"Kutipan:\n{konteks}\n\nPertanyaan: {p.teks}"},
+            {
+                "role": "user",
+                "content": f"Kutipan:\n{konteks}\n\n"
+                + dengan_riwayat(p.teks, p.riwayat, awalan="Pertanyaan: "),
+            },
         ],
         think=False,
         format=JawabanSOP.model_json_schema(),
@@ -161,6 +183,9 @@ def tanya_sop(p: Pertanyaan):
         "dibaca": dibaca,
     }
 
+
+# ---------------------------------------------------------------- klasifikasi
+
 class Klasifikasi(BaseModel):
     jenis: Literal["sop", "sales", "gaji", "lainnya"]
     nama_orang: str = ""
@@ -173,7 +198,7 @@ def klasifikasi(p: Pertanyaan):
             model=MODEL,
             messages=[
                 {"role": "system", "content": PROMPT_KLASIFIKASI},
-                {"role": "user", "content": p.teks},
+                {"role": "user", "content": dengan_riwayat(p.teks, p.riwayat)},
             ],
             think=False,
             format=Klasifikasi.model_json_schema(),
@@ -185,7 +210,8 @@ def klasifikasi(p: Pertanyaan):
         # Jika gagal, jatuh ke jalur SOP. Aman: dokumen SOP tidak berisi data gaji.
         return {"jenis": "sop", "nama_orang": "", "error": True}
 
-    # ---------------------------------------------------------------- sales
+
+# ---------------------------------------------------------------- sales
 
 class FilterSalesModel(BaseModel):
     periode: Literal["hari_ini", "kemarin", "minggu_ini", "minggu_lalu", "bulan_ini",
@@ -205,6 +231,7 @@ class FilterSalesModel(BaseModel):
 
 class PermintaanSales(BaseModel):
     pertanyaan: str
+    riwayat: list[str] = []
     hari_ini: str
     daftar_produk: list[str]
 
@@ -236,7 +263,7 @@ def filter_sales(p: PermintaanSales):
             model=MODEL,
             messages=[
                 {"role": "system", "content": prompt},
-                {"role": "user", "content": p.pertanyaan},
+                {"role": "user", "content": dengan_riwayat(p.pertanyaan, p.riwayat)},
             ],
             format=FilterSalesModel.model_json_schema(),
             think=False,
