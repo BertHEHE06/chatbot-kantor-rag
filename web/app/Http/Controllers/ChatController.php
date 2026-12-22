@@ -44,7 +44,8 @@ class ChatController extends Controller
         $pertanyaan = $data['pertanyaan'];
         $user = $request->user();
 
-        $hasil = $this->proses($user, $pertanyaan);
+        $riwayat = $this->riwayatKonteks($user);
+        $hasil = $this->proses($user, $pertanyaan, $riwayat);
 
         $pesan = Pesan::create([
             'user_id' => $user->id,
@@ -101,11 +102,11 @@ class ChatController extends Controller
     }
 
     // Klasifikasi, routing, dan pengecekan hak akses (selalu di Laravel, bukan di model).
-    private function proses(User $user, string $pertanyaan): array
+    private function proses(User $user, string $pertanyaan, array $riwayat): array
     {
         try {
             $k = Http::timeout(120)
-                ->post(config('services.ai.url') . '/klasifikasi', ['teks' => $pertanyaan]);
+                ->post(config('services.ai.url') . '/klasifikasi', ['teks' => $pertanyaan, 'riwayat' => $riwayat]);;
         } catch (ConnectionException) {
             return $this->hasil('error', error: 'Layanan AI belum menyala. Jalankan FastAPI di port 8100.');
         }
@@ -121,20 +122,20 @@ class ChatController extends Controller
 
         return match ($jenis) {
             'gaji' => $this->jalurGaji($user, $pertanyaan, $namaOrang),
-            'sales' => $this->jalurSales($user, $pertanyaan),
+            'sales' => $this->jalurSales($user, $pertanyaan, $riwayat),
             'lainnya' => $this->hasil(
                 'lainnya',
                 jawaban: 'Saya hanya bisa membantu soal aturan perusahaan, penjualan, dan gaji sesuai akses Anda.'
             ),
-            default => $this->jalurSop($pertanyaan),
+            default => $this->jalurSop($pertanyaan, $riwayat),
         };
     }
 
-    private function jalurSop(string $pertanyaan): array
+    private function jalurSop(string $pertanyaan, array $riwayat): array
     {
         try {
             $res = Http::timeout(120)
-                ->post(config('services.ai.url') . '/tanya-sop', ['teks' => $pertanyaan]);
+                ->post(config('services.ai.url') . '/tanya-sop', ['teks' => $pertanyaan, 'riwayat' => $riwayat]);
         } catch (ConnectionException) {
             return $this->hasil('error', error: 'Layanan AI belum menyala. Jalankan FastAPI di port 8100.');
         }
@@ -146,7 +147,7 @@ class ChatController extends Controller
         return $this->hasil('sop', jawaban: $res['jawaban'], sumber: $res['sumber'] ?? []);
     }
 
-    private function jalurSales(User $user, string $pertanyaan): array
+    private function jalurSales(User $user, string $pertanyaan, array $riwayat): array
     {
         if (! Gate::allows('view-sales')) {
             return $this->hasil('sales', jawaban: 'Maaf, Anda tidak memiliki akses ke data penjualan.');
@@ -159,6 +160,7 @@ class ChatController extends Controller
         try {
             $res = Http::timeout(120)->post(config('services.ai.url') . '/filter-sales', [
                 'pertanyaan' => $pertanyaan,
+                'riwayat' => $riwayat,
                 'hari_ini' => now()->toDateString(),
                 'daftar_produk' => $daftarProduk,
             ]);
@@ -231,6 +233,19 @@ class ChatController extends Controller
         ]);
 
         return $this->hasil('sales', jawaban: $kalimat, tabel: $tabel, filter: $simpanFilter);
+    }
+
+    private function riwayatKonteks(User $user): array
+    {
+        return $user->pesan()
+            ->whereIn('jenis', ['sop', 'sales'])
+            ->orderByDesc('id')
+            ->limit(2)
+            ->pluck('pertanyaan')
+            ->reverse()
+            ->values()
+            ->map(fn (string $p) => mb_substr($p, 0, 200))
+            ->all();
     }
 
     // Periode dari filter hasil model; dipakai saat menjawab di chat dan saat membuat Excel.
