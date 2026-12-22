@@ -36,21 +36,47 @@ class JawabanSOP(BaseModel):
     nomor_kutipan: list[int]
 
 
+PENGHUBUNG = (
+    "kalau", "kalo", "kl ", "bagaimana", "gimana", "gmn",
+    "terus", "lalu", "lantas", "berarti",
+)
+
+
+def adalah_lanjutan(teks: str) -> bool:
+    """Kalimat lanjutan pendek, misalnya 'kalau bulan ini?' (bukan pertanyaan lengkap)."""
+    t = teks.strip().lower()
+    return t.startswith(PENGHUBUNG) and len(t.split()) <= 8
+
+
 def riwayat_bersih(riwayat: list[str]) -> list[str]:
-    """Paling banyak 2 pertanyaan sebelumnya, tanpa yang kosong, dipotong 200 karakter."""
-    return [r.strip()[:200] for r in riwayat if r.strip()][-2:]
+    """Paling banyak 2 pertanyaan sebelumnya, tanpa yang kosong, dipotong 200 karakter.
+
+    Bila yang terbaru sudah pertanyaan lengkap, yang lebih lama dibuang supaya isiannya
+    (produk, 'saya', nama orang) tidak terwarisi. Yang lama dipertahankan hanya untuk rantai
+    lanjutan ('kalau bulan ini?' lalu 'kalau kemarin?')."""
+    bersih = [r.strip()[:200] for r in riwayat if r.strip()][-2:]
+    if len(bersih) == 2 and not adalah_lanjutan(bersih[-1]):
+        return bersih[-1:]
+    return bersih
 
 
 def dengan_riwayat(teks: str, riwayat: list[str], awalan: str = "") -> str:
-    """Pertanyaan sekarang. Bila ada pertanyaan sebelumnya, ditaruh di depan hanya untuk memahami kata rujukan."""
+    """Pertanyaan sekarang. Bila ada pertanyaan sebelumnya, ditaruh di depan hanya untuk memahami kata rujukan.
+
+    Yang paling baru diberi label sendiri; yang lebih lama hanya cadangan untuk rantai lanjutan."""
     sebelumnya = riwayat_bersih(riwayat)
     if not sebelumnya:
         return awalan + teks
-    daftar = "\n".join(f"- {r}" for r in sebelumnya)
-    return (
-        f"Pertanyaan sebelumnya (hanya untuk memahami kata rujukan):\n{daftar}\n\n"
-        f"Pertanyaan sekarang: {teks}"
-    )
+    bagian = [
+        "Pertanyaan sebelumnya yang paling baru (hanya untuk memahami kata rujukan): "
+        f"{sebelumnya[-1]}"
+    ]
+    if len(sebelumnya) > 1:
+        bagian.append(
+            "Sebelum itu (dipakai hanya bila pertanyaan sebelumnya yang paling baru "
+            f"juga lanjutan pendek): {sebelumnya[-2]}"
+        )
+    return "\n".join(bagian) + f"\n\nPertanyaan sekarang: {teks}"
 
 
 # ---------------------------------------------------------------- dasar
