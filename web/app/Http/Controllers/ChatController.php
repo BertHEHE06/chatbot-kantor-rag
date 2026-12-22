@@ -252,7 +252,8 @@ class ChatController extends Controller
 
         // "Saya" hanya bisa berarti akun yang login, tidak pernah orang lain.
         $diriSendiri = $this->tentangDiriSendiri($user, $namaOrang, $pertanyaan);
-        $targets = $diriSendiri ? collect([$user]) : $this->cariTarget($namaOrang, $pertanyaan);
+        $timSaya = $this->kelompokSaya($user, $namaOrang, $pertanyaan);
+        $targets = $timSaya ?? ($diriSendiri ? collect([$user]) : $this->cariTarget($namaOrang, $pertanyaan));
 
         // Ditolak jika target tidak ketemu, atau ada SATU saja target yang tidak boleh dilihat.
         if ($targets->isEmpty() || $targets->contains(fn ($t) => Gate::denies('view-salary', $t))) {
@@ -369,6 +370,33 @@ class ChatController extends Controller
         }
 
         return $q->limit(50)->get();
+    }
+        private const POLA_KELOMPOK_SAYA = '/\b(staff|staf|tim|bawahan|anak buah)\s+(saya|aku|gue|gw)\b/u';
+
+    // "staff saya", "tim saya", "bawahan saya": orang di tim penanya sendiri. Hanya manager yang punya
+    // bawahan. Kalimat yang juga menyebut hal lain (saya sendiri, nama lain, kelompok lain) tidak dijawab
+    // sebagian: hasilnya kosong, sehingga ditolak. Null berarti kalimat tidak memakai pola ini.
+    private function kelompokSaya(User $user, string $namaOrang, string $pertanyaan): ?Collection
+    {
+        $kalimat = mb_strtolower($namaOrang . ' ' . $pertanyaan);
+
+        if (preg_match(self::POLA_KELOMPOK_SAYA, $kalimat) !== 1) {
+            return null;
+        }
+
+        $sisa = preg_replace(self::POLA_KELOMPOK_SAYA, ' ', $kalimat);
+
+        if (preg_match('/\b(saya|aku|gue|gw)\b/u', $sisa) === 1
+            || $this->cariKelompok($sisa) !== null
+            || $this->menyebutOrangLain($user, $sisa)
+            || $user->role !== 'manager') {
+            return collect();
+        }
+
+        return User::where('team', $user->team)
+            ->where('id', '!=', $user->id)
+            ->where('role', 'staff')
+            ->get();
     }
 
     // sumber = null artinya jawaban bukan dari SOP (penjualan, gaji, sapaan, error).
