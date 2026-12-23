@@ -86,6 +86,31 @@ TEST_CASES = [
     ("sop lanjutan: pencarian memuat topik cuti",
      sop("kalau untuk karyawan baru?", ["berapa hari cuti tahunan"]),
      lambda d: "cuti" in d["kalimat_pencarian"].lower()),
+
+     
+    # --- hanya pertanyaan terbaru yang dilanjutkan (16-19); kejadian nyata 22 Des
+    ("lanjutan memakai pertanyaan terbaru, bukan yang lebih lama (orang_lain)",
+     sales("kalau bulan ini?",
+           ["penjualan keyboard sales lain selain saya minggu ini berapa?",
+            "penjualan printer bulan lalu"]),
+     lambda d: d["periode"] == "bulan_ini" and d["produk"] == "Printer"
+     and d["penjual"] == "semua"),
+    ("lanjutan tidak mewarisi 'saya' dari pertanyaan lama",
+     sales("kalau bulan ini?",
+           ["transaksi saya hari ini",
+            "penjualan printer bulan lalu"]),
+     lambda d: d["periode"] == "bulan_ini" and d["produk"] == "Printer"
+     and d["penjual"] == "semua"),
+    ("rantai lanjutan: dua kali 'kalau...' tetap mewarisi produk",
+     sales("kalau kemarin?",
+           ["penjualan printer bulan lalu",
+            "kalau bulan ini?"]),
+     lambda d: d["periode"] == "kemarin" and d["produk"] == "Printer"),
+    ("klasifikasi lanjutan mengikuti pertanyaan terbaru (sales)",
+     kls("kalau bulan ini?",
+         ["berapa hari cuti tahunan",
+          "penjualan printer bulan lalu"]),
+     lambda d: d["jenis"] == "sales"),
 ]
 
 
