@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 
 from cari import cari
+from pintas import pintas_sales
 from prompts import PROMPT_KLASIFIKASI, PROMPT_SALES, PROMPT_SOP, PROMPT_TULIS_ULANG
 from typing import Literal
 from datetime import datetime
@@ -219,6 +220,10 @@ class Klasifikasi(BaseModel):
 
 @app.post("/klasifikasi")
 def klasifikasi(p: Pertanyaan):
+    # Pertanyaan sales yang jelas tidak perlu dinilai model (hemat sekitar 17 detik)
+    if pintas_sales(p.teks):
+        return {"jenis": "sales", "nama_orang": "", "pintas": True}
+
     try:
         r = ollama.chat(
             model=MODEL,
