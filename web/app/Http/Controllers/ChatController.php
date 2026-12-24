@@ -221,6 +221,12 @@ class ChatController extends Controller
             }
         }
 
+        // Model kadang menyalin nama penjual dari konteks ke isian produk.
+        if ($namaPenjual !== null && ($filter['produk'] ?? '') === ''
+            && Str::contains(mb_strtolower($filter['produk_disebut'] ?? ''), mb_strtolower($namaPenjual))) {
+            $filter['produk_disebut'] = '';
+        }
+
         // Produk disebut tapi tidak cocok dengan daftar: tanya balik, jangan menebak.
         if (($filter['produk_disebut'] ?? '') !== '' && ($filter['produk'] ?? '') === '') {
             return $this->hasil('sales', jawaban: 'Produk "' . $filter['produk_disebut']
@@ -292,6 +298,11 @@ class ChatController extends Controller
         })->values();
 
         if ($disebut->isEmpty()) {
+            $sebelumnya = $this->penjualSebelumnya($user, $kalimat);
+            if ($sebelumnya !== null) {
+                return $sebelumnya;
+            }
+
             return match ($dariModel) {
                 'orang_lain' => $tidakDitemukan,
                 'saya' => $milikSaya,
@@ -326,6 +337,37 @@ class ChatController extends Controller
         return ['penjual' => 'nama', 'id' => $target->id, 'nama' => Str::before(trim($target->name), ' ')];
     }
 
+    // Lanjutan tanpa nama ("kalau bulan ini?") memakai penjual dari jawaban tepat sebelumnya.
+    // Hanya bila semua katanya soal waktu, produk, atau jenis laporan. Ada kata lain
+    // (nama tak dikenal, "semua", "saya") berarti tidak diwarisi.
+    private function penjualSebelumnya(User $user, string $kalimat): ?array
+    {
+        $filter = $user->pesan()->latest('id')->first()?->filter;
+
+        if (($filter['penjual'] ?? '') !== 'nama'
+            || preg_match('/^\s*(kalau|kalo|klo|bagaimana|gimana|gmn|terus|trus|lalu|berarti)\b/u', $kalimat) !== 1) {
+            return null;
+        }
+
+        $boleh = explode(' ', 'kalau kalo klo bagaimana gimana gmn terus trus lalu berarti dan untuk yang di pada '
+            . 'dong ya yah deh aja saja juga sekarang penjualan jual detail transaksi produk terlaris total omzet '
+            . 'excel download minta tampilkan lihat coba bulan bulannya minggu tahun hari ini kemarin kuartal '
+            . 'tanggal sampai januari februari maret april mei juni juli agustus september oktober november '
+            . 'desember jan feb mar apr jun jul agu agt sep okt nov des');
+
+        $pecah = fn (string $teks): array => preg_split('/[^\p{L}]+/u', mb_strtolower($teks), -1, PREG_SPLIT_NO_EMPTY);
+        $kataProduk = Sale::where('team', $user->team)->distinct()->pluck('product')->flatMap($pecah)->all();
+
+        if (array_diff($pecah($kalimat), $boleh, $kataProduk) !== []) {
+            return null;
+        }
+
+        $target = User::where('team', $user->team)->find($filter['penjual_id']);
+
+        return $target === null
+            ? null
+            : ['penjual' => 'nama', 'id' => $target->id, 'nama' => Str::before(trim($target->name), ' ')];
+    }
     // Periode dari filter hasil model; dipakai saat menjawab di chat dan saat membuat Excel.
     // Nilai kosong (0, '') dibuang supaya dianggap tidak disebut.
     private function hitungPeriode(array $filter, CarbonInterface $hariIni): array

@@ -229,4 +229,84 @@ class ChatPenjualTest extends TestCase
         $this->assertNotNull($x->getSheetByName('Detail')->getCell('A4')->getValue());
         $this->assertNull($x->getSheetByName('Detail')->getCell('A5')->getValue());
     }
+    
+    public function test_lanjutan_tanpa_nama_mengingat_penjual_sebelumnya(): void
+    {
+        $this->fakeAi('orang_lain');
+        $this->tanya('penjualan citra november');
+
+        $jawaban = $this->tanya('kalau bulan ini?')->json('jawaban');
+
+        $this->assertStringContainsString('Total penjualan Citra', $jawaban);
+    }
+
+    public function test_lanjutan_tetap_ingat_walau_model_mengisi_semua(): void
+    {
+        $this->fakeAi('semua');
+        $this->tanya('penjualan citra november');
+
+        $jawaban = $this->tanya('terus bulan oktober gimana?')->json('jawaban');
+
+        $this->assertStringContainsString('Total penjualan Citra', $jawaban);
+    }
+
+    public function test_lanjutan_berantai_tetap_penjual_yang_sama(): void
+    {
+        $this->fakeAi('orang_lain');
+        $this->tanya('penjualan citra november');
+        $this->tanya('kalau bulan ini?');
+        $this->tanya('kalau bulan oktober?');
+
+        $jawaban = $this->tanya('kalau keyboard?')->json('jawaban');
+
+        $this->assertStringContainsString('Total penjualan Citra', $jawaban);
+    }
+
+    public function test_lanjutan_menyebut_semua_tidak_mewarisi_nama(): void
+    {
+        $this->fakeAi('semua');
+        $this->tanya('penjualan citra november');
+
+        $jawaban = $this->tanya('kalau semua?')->json('jawaban');
+
+        $this->assertStringContainsString('Rp 3.100.000', $jawaban);
+    }
+
+    public function test_lanjutan_dengan_nama_tak_dikenal_tidak_mewarisi_nama(): void
+    {
+        $this->fakeAi('orang_lain');
+        $this->tanya('penjualan citra november');
+
+        $this->tanya('kalau joko?')->assertJsonPath('jawaban', self::TIDAK_DITEMUKAN);
+    }
+
+    public function test_pertanyaan_lengkap_tidak_mewarisi_nama(): void
+    {
+        $this->fakeAi('semua');
+        $this->tanya('penjualan citra november');
+
+        $jawaban = $this->tanya('penjualan november')->json('jawaban');
+
+        $this->assertStringContainsString('Rp 3.100.000', $jawaban);
+        
+    }
+    
+    public function test_nama_penjual_yang_masuk_isian_produk_diabaikan(): void
+    {
+        Http::fake([
+            '*/klasifikasi' => Http::response(['jenis' => 'sales', 'nama_orang' => '']),
+            '*/filter-sales' => Http::response([
+                'periode' => 'bulan_tertentu', 'bulan' => 11, 'tahun' => 2026, 'kuartal' => 0,
+                'tanggal_mulai' => '', 'tanggal_akhir' => '',
+                'produk_disebut' => 'citra', 'produk' => '', 'jenis' => 'total',
+                'jumlah' => 5, 'minta_excel' => false, 'penjual' => 'orang_lain',
+                'tanggal_valid' => true, 'error' => false,
+            ]),
+        ]);
+        $this->tanya('penjualan citra november');
+
+        $jawaban = $this->tanya('kalau bulan ini?')->json('jawaban');
+
+        $this->assertStringContainsString('Total penjualan Citra', $jawaban);
+    }
 }
