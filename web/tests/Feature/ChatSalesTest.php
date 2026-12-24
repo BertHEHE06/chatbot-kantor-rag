@@ -347,4 +347,10 @@ class ChatSalesTest extends TestCase
 
         $this->assertStringContainsString('sheet Detail', $res->json('jawaban'));
     }
+
+    
+    public function test_zona_waktu_aplikasi_wib(): void
+    {
+        $this->assertSame('Asia/Jakarta', config('app.timezone'));
+    }
 }
