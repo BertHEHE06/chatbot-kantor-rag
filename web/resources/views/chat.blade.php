@@ -74,29 +74,66 @@
             return gelembungPesan(teks, 'bg-red-50 text-red-700');
         }
 
+        const BARIS_PER_HALAMAN = 10;
+
         function tabelHasil(t) {
             const bungkus = el('div', 'mt-2 overflow-x-auto whitespace-normal');
             const tabel = el('table', 'min-w-full text-xs border-collapse');
 
             const kepala = el('tr');
             t.kolom.forEach(judul => {
-                kepala.appendChild(el('th', 'px-2 py-1 text-left font-medium bg-gray-100 border border-gray-200', judul));
+                kepala.appendChild(el('th', 'px-2 py-1 text-left font-medium whitespace-nowrap bg-gray-100 border border-gray-200', judul));
             });
             const thead = el('thead');
             thead.appendChild(kepala);
             tabel.appendChild(thead);
 
             const badan = el('tbody');
-            t.baris.forEach(baris => {
-                const tr = el('tr');
-                baris.forEach(sel => {
-                    const angka = /^(Rp )?[\d.]+$/.test(sel);
-                    tr.appendChild(el('td', 'px-2 py-1 border border-gray-200 ' + (angka ? 'text-right' : 'text-left'), sel));
-                });
-                badan.appendChild(tr);
-            });
             tabel.appendChild(badan);
             bungkus.appendChild(tabel);
+
+            const jumlahHalaman = Math.max(1, Math.ceil(t.baris.length / BARIS_PER_HALAMAN));
+            const gayaTombol = 'px-3 py-1 font-medium text-gray-700 bg-gray-100 border border-gray-300 rounded-md hover:bg-gray-200 disabled:opacity-40';
+            const sebelumnya = el('button', gayaTombol, 'Sebelumnya');
+            const berikutnya = el('button', gayaTombol, 'Berikutnya');
+            const keterangan = el('span', 'text-gray-500');
+            let halaman = 0;
+
+            function isiHalaman() {
+                const mulai = halaman * BARIS_PER_HALAMAN;
+                const isi = t.baris.slice(mulai, mulai + BARIS_PER_HALAMAN).map(baris => {
+                    const tr = el('tr');
+                    baris.forEach(sel => {
+                        const angka = /^(Rp )?[\d.]+$/.test(sel);
+                        tr.appendChild(el('td', 'px-2 py-1 whitespace-nowrap border border-gray-200 ' + (angka ? 'text-right' : 'text-left'), sel));
+                    });
+                    return tr;
+                });
+
+                // Halaman terakhir diisi baris kosong supaya tombolnya tidak naik.
+                while (jumlahHalaman > 1 && isi.length < BARIS_PER_HALAMAN) {
+                    const tr = el('tr');
+                    t.kolom.forEach(() => tr.appendChild(el('td', 'px-2 py-1 border border-transparent', '\u00a0')));
+                    isi.push(tr);
+                }
+
+                badan.replaceChildren(...isi);
+                keterangan.textContent = 'Halaman ' + (halaman + 1) + ' dari ' + jumlahHalaman;
+                sebelumnya.disabled = halaman === 0;
+                berikutnya.disabled = halaman === jumlahHalaman - 1;
+            }
+
+            if (jumlahHalaman > 1) {
+                sebelumnya.type = 'button';
+                berikutnya.type = 'button';
+                sebelumnya.addEventListener('click', () => { halaman--; isiHalaman(); });
+                berikutnya.addEventListener('click', () => { halaman++; isiHalaman(); });
+
+                const navigasi = el('div', 'mt-2 flex items-center gap-2 text-xs');
+                navigasi.append(sebelumnya, keterangan, berikutnya);
+                bungkus.appendChild(navigasi);
+            }
+            isiHalaman();
 
             if (t.total_baris > t.baris.length) {
                 bungkus.appendChild(el('div', 'mt-1 text-xs text-gray-500', 'Menampilkan ' + t.baris.length + ' dari ' + t.total_baris + ' baris. File Excel berisi semua baris.'));

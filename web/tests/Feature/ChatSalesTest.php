@@ -211,4 +211,69 @@ class ChatSalesTest extends TestCase
 
         Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/filter-sales'));
     }
+    
+    private function jualNovember(User $penjual, int $banyak): void
+    {
+        for ($i = 0; $i < $banyak; $i++) {
+            Sale::create([
+                'sale_date' => '2026-11-10',
+                'product' => 'Keyboard',
+                'quantity' => 1,
+                'unit_price' => 350000,
+                'total' => 350000,
+                'team' => 'sales',
+                'user_id' => $penjual->id,
+            ]);
+        }
+    }
+
+    public function test_detail_mengirim_semua_baris_bukan_hanya_sepuluh(): void
+    {
+        $user = $this->buatUser('staff', 'sales');
+        $this->jualNovember($user, 45);
+        $this->fakeAi(['jenis' => 'detail']);
+
+        $this->tanya($user, 'detail transaksi bulan lalu')
+            ->assertOk()
+            ->assertJsonCount(45, 'tabel.baris')
+            ->assertJsonPath('tabel.total_baris', 45);
+    }
+
+    public function test_detail_dibatasi_lima_ratus_baris(): void
+    {
+        $user = $this->buatUser('staff', 'sales');
+        $this->jualNovember($user, 505);
+        $this->fakeAi(['jenis' => 'detail']);
+
+        $this->tanya($user, 'detail transaksi bulan lalu')
+            ->assertOk()
+            ->assertJsonCount(500, 'tabel.baris')
+            ->assertJsonPath('tabel.total_baris', 505);
+    }
+
+    public function test_per_penjual_menampilkan_semua_penjual(): void
+    {
+        $user = $this->buatUser('staff', 'sales');
+        for ($i = 0; $i < 7; $i++) {
+            $this->jualNovember($this->buatUser('staff', 'sales'), 1);
+        }
+        $this->fakeAi(['jenis' => 'per_penjual']);
+
+        $this->tanya($user, 'penjualan per penjual bulan lalu')
+            ->assertOk()
+            ->assertJsonCount(7, 'tabel.baris');
+    }
+
+    public function test_per_penjual_mengikuti_angka_yang_diminta(): void
+    {
+        $user = $this->buatUser('staff', 'sales');
+        for ($i = 0; $i < 7; $i++) {
+            $this->jualNovember($this->buatUser('staff', 'sales'), 1);
+        }
+        $this->fakeAi(['jenis' => 'per_penjual', 'jumlah' => 3]);
+
+        $this->tanya($user, '3 penjual terbaik bulan lalu')
+            ->assertOk()
+            ->assertJsonCount(3, 'tabel.baris');
+    }
 }

@@ -258,6 +258,27 @@ class ChatController extends Controller
             namaPenjual: $namaPenjual,
         );
 
+                // "Per penjual" menampilkan semua penjual, kecuali angkanya disebut ("3 penjual terbaik").
+        if (($filter['jenis'] ?? '') === 'per_penjual'
+            && preg_match('/\b\d+\s+(penjual|orang|sales)\b|\btop\s*\d+/iu', $pertanyaan) !== 1) {
+            $filter['jumlah'] = 50;
+        }
+
+        // Laravel yang menjalankan query, dengan tim dari akun yang login (bukan dari model).
+        // Chat menerima sampai 500 baris; lebih dari itu lengkapnya di Excel.
+        $laporan = LaporanSales::buat(
+            $filter['jenis'] ?? 'total',
+            $user->team,
+            $periode['mulai'],
+            $periode['akhir'],
+            $periode['label'],
+            $filter['produk'] ?? '',
+            (int) ($filter['jumlah'] ?? 5),
+            batasBaris: 500,
+            penjualId: $penjualId,
+            namaPenjual: $namaPenjual,
+        );
+
         $tabel = null;
         if ($laporan['ada_data']) {
             $tabel = [
