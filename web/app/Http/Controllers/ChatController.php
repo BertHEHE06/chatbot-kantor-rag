@@ -82,6 +82,10 @@ class ChatController extends Controller
         } catch (InvalidArgumentException) {
             abort(404);
         }
+                // Nama hanya untuk judul saat penjual disebut namanya; "saya" tetap ditulis "Anda".
+        $namaPenjual = ($filter['penjual'] ?? '') === 'nama'
+            ? Str::before(trim((string) User::find($filter['penjual_id'])?->name), ' ')
+            : null;
 
         $excel = ExcelSales::buat(
             $user->team,
@@ -90,7 +94,12 @@ class ChatController extends Controller
             $periode['label'],
             $filter['produk'] ?? '',
             // "saya" berarti pemilik pesan, yang sudah dipastikan sama dengan user yang login.
-            ($filter['penjual'] ?? 'semua') === 'saya' ? $user->id : null,
+            match ($filter['penjual'] ?? 'semua') {
+                'saya' => $user->id,
+                'nama' => (int) $filter['penjual_id'],
+                default => null,
+            },
+            $namaPenjual,
         );
 
         $nama = 'penjualan-' . Str::slug($periode['label']) . '.xlsx';
@@ -192,14 +201,25 @@ class ChatController extends Controller
         }
 
         $filter = $res->json();
+        unset($filter['penjual_id']); // id penjual hanya boleh berasal dari Laravel
 
-        // Penjual lain disebut: belum didukung. Dijawab jujur, tidak diam-diam menampilkan data tim.
-        if (($filter['penjual'] ?? 'semua') === 'orang_lain') {
-            return $this->hasil('sales', jawaban: 'Filter per nama penjual belum tersedia. Coba minta "penjualan per penjual" untuk melihat semua penjual, atau "penjualan saya" untuk milik Anda.');
+        $penjual = $this->pilihPenjual($user, $pertanyaan, $filter['penjual'] ?? 'semua');
+        if (isset($penjual['tolak'])) {
+            return $this->hasil('sales', jawaban: $penjual['tolak']);
         }
 
-        // "saya" diterjemahkan Laravel menjadi user yang login. Model hanya memilih kata, tidak pernah id.
-        $penjualId = ($filter['penjual'] ?? 'semua') === 'saya' ? $user->id : null;
+        $filter['penjual'] = $penjual['penjual'];
+        $penjualId = $penjual['id'];
+        $namaPenjual = $penjual['nama'];
+
+        if ($filter['penjual'] === 'nama') {
+            $filter['penjual_id'] = $penjualId;
+
+            // "Penjual terbaik" untuk satu orang tidak ada artinya.
+            if (($filter['jenis'] ?? '') === 'per_penjual') {
+                $filter['jenis'] = 'total';
+            }
+        }
 
         // Produk disebut tapi tidak cocok dengan daftar: tanya balik, jangan menebak.
         if (($filter['produk_disebut'] ?? '') !== '' && ($filter['produk'] ?? '') === '') {
@@ -229,6 +249,7 @@ class ChatController extends Controller
             $filter['produk'] ?? '',
             (int) ($filter['jumlah'] ?? 5),
             penjualId: $penjualId,
+            namaPenjual: $namaPenjual,
         );
 
         $tabel = null;
@@ -248,10 +269,61 @@ class ChatController extends Controller
         // Filter disimpan supaya Excel bisa dibuat ulang dengan hasil yang sama.
         $simpanFilter = Arr::only($filter, [
             'periode', 'bulan', 'tahun', 'kuartal', 'tanggal_mulai', 'tanggal_akhir',
-            'produk', 'jenis', 'jumlah', 'minta_excel', 'penjual',
+            'produk', 'jenis', 'jumlah', 'minta_excel', 'penjual', 'penjual_id',
         ]);
 
         return $this->hasil('sales', jawaban: $kalimat, tabel: $tabel, filter: $simpanFilter);
+    }
+
+    // Penjual mana yang dimaksud. Nama dicari Laravel di kalimat sekarang, bukan dipercaya dari model.
+    // Hasil: ['penjual' => semua|saya|nama, 'id' => ?int, 'nama' => ?string] atau ['tolak' => kalimat].
+    private function pilihPenjual(User $user, string $pertanyaan, string $dariModel): array
+    {
+        $tidakDitemukan = ['tolak' => 'Nama penjual tidak ditemukan di tim sales. Tulis nama depannya, misalnya "penjualan [nama] November".'];
+        $satuNama = ['tolak' => 'Saat ini baru bisa satu nama penjual per pertanyaan. Tanyakan satu per satu, atau minta "penjualan per penjual".'];
+        $milikSaya = ['penjual' => 'saya', 'id' => $user->id, 'nama' => null];
+
+        $kalimat = mb_strtolower($pertanyaan);
+        $disebut = User::all()->filter(function (User $u) use ($kalimat) {
+            $depan = mb_strtolower(Str::before(trim($u->name), ' '));
+
+            return mb_strlen($depan) >= 3
+                && preg_match('/\b' . preg_quote($depan, '/') . '\b/u', $kalimat) === 1;
+        })->values();
+
+        if ($disebut->isEmpty()) {
+            return match ($dariModel) {
+                'orang_lain' => $tidakDitemukan,
+                'saya' => $milikSaya,
+                default => ['penjual' => 'semua', 'id' => null, 'nama' => null],
+            };
+        }
+
+        if (preg_match('/\b(selain|kecuali|tanpa|bukan)\b/u', $kalimat) === 1) {
+            return ['tolak' => 'Filter pengecualian penjual (selain atau kecuali) belum tersedia. Coba minta "penjualan per penjual".'];
+        }
+
+        if ($disebut->count() > 1) {
+            return $satuNama;
+        }
+
+        $target = $disebut->first();
+        if ($target->id === $user->id) {
+            return $milikSaya;
+        }
+
+        // "saya dan Citra" = dua orang.
+        $denganSaya = preg_match('/\b(saya|aku)\s+dan\b|\bdan\s+(saya|aku)\b/u', $kalimat) === 1
+            || ($dariModel === 'saya' && preg_match('/\b(saya|aku|gue|gw)\b/u', $kalimat) === 1);
+        if ($denganSaya) {
+            return $satuNama;
+        }
+
+        if ($target->team !== $user->team) {
+            return $tidakDitemukan;
+        }
+
+        return ['penjual' => 'nama', 'id' => $target->id, 'nama' => Str::before(trim($target->name), ' ')];
     }
 
     // Periode dari filter hasil model; dipakai saat menjawab di chat dan saat membuat Excel.

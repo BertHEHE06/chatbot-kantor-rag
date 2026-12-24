@@ -59,12 +59,13 @@ class LaporanSales
         int $jumlah = 5,
         ?int $batasBaris = 10,
         ?int $penjualId = null,
+        ?string $namaPenjual = null,
     ): array {
         if (! in_array($jenis, ['total', 'terlaris', 'per_penjual', 'detail'], true)) {
             throw new InvalidArgumentException("Jenis laporan tidak dikenal: {$jenis}");
         }
         $jumlah = max(1, min($jumlah, 50));
-        $sebut = ($produk !== '' ? ' ' . $produk : '') . ($penjualId !== null ? ' Anda' : '');
+        $sebut = ($produk !== '' ? ' ' . $produk : '') . ($penjualId !== null ? ' ' . ($namaPenjual ?? 'Anda') : '');
 
         $ringkas = self::dasar($team, $mulai, $akhir, $produk, $penjualId)
             ->selectRaw('count(*) as transaksi, coalesce(sum(sales.quantity), 0) as unit, coalesce(sum(sales.total), 0) as omzet')

@@ -28,12 +28,13 @@ class ExcelSales
         string $label,
         string $produk = '',
         ?int $penjualId = null,
+        ?string $namaPenjual = null,
     ): Spreadsheet {
         $x = new Spreadsheet();
 
-        $rekap = LaporanSales::buat('total', $team, $mulai, $akhir, $label, $produk, 5, null, $penjualId);
-        $perPenjual = LaporanSales::buat('per_penjual', $team, $mulai, $akhir, $label, $produk, 50, null, $penjualId);
-        $detail = LaporanSales::buat('detail', $team, $mulai, $akhir, $label, $produk, 5, null, $penjualId);
+        $rekap = LaporanSales::buat('total', $team, $mulai, $akhir, $label, $produk, 5, null, $penjualId, $namaPenjual);
+        $perPenjual = LaporanSales::buat('per_penjual', $team, $mulai, $akhir, $label, $produk, 50, null, $penjualId, $namaPenjual);
+        $detail = LaporanSales::buat('detail', $team, $mulai, $akhir, $label, $produk, 5, null, $penjualId, $namaPenjual);
 
         self::isiSheet($x->getActiveSheet(), 'Rekap', $rekap);
         self::isiSheet($x->createSheet(), 'Per Penjual', $perPenjual);
@@ -42,7 +43,7 @@ class ExcelSales
 
         return $x;
     }
-
+    
     private static function isiSheet(Worksheet $sheet, string $judul, array $laporan): void
     {
         $sheet->setTitle($judul);
