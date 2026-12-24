@@ -6,6 +6,7 @@ use App\Models\Pesan;
 use App\Models\Sale;
 use App\Models\Salary;
 use App\Models\User;
+use App\Support\ExcelBanding;
 use App\Support\ExcelSales;
 use App\Support\LaporanSales;
 use App\Support\PerbandinganSales;
@@ -20,6 +21,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -72,8 +74,19 @@ class ChatController extends Controller
 
         // Pesan orang lain dijawab 404 (bukan 403) supaya tidak membocorkan bahwa pesan itu ada.
         abort_unless($pesan->user_id === $user->id, 404);
-        abort_unless($pesan->jenis === 'sales' && ! empty($pesan->filter), 404);
+        // Perbandingan tidak punya filter; angkanya tersimpan di tabel pesan.
+        $banding = isset($pesan->tabel['angka']);
+        abort_unless($pesan->jenis === 'sales' && ($banding || ! empty($pesan->filter)), 404);
         abort_unless(Gate::allows('view-sales'), 403);
+
+        if ($banding) {
+            $tabel = $pesan->tabel;
+
+            return $this->kirimExcel(
+                ExcelBanding::buat($pesan->jawaban, $tabel['kolom'], $tabel['angka']),
+                'perbandingan-' . Str::slug($tabel['kolom'][1]) . '-vs-' . Str::slug($tabel['kolom'][2]) . '.xlsx'
+            );
+        }
 
         $filter = $pesan->filter;
 
@@ -104,8 +117,11 @@ class ChatController extends Controller
             $namaPenjual,
         );
 
-        $nama = 'penjualan-' . Str::slug($periode['label']) . '.xlsx';
+        return $this->kirimExcel($excel, 'penjualan-' . Str::slug($periode['label']) . '.xlsx');
+    }
 
+    private function kirimExcel(Spreadsheet $excel, string $nama): StreamedResponse
+    {
         return response()->streamDownload(
             function () use ($excel) {
                 (new Xlsx($excel))->save('php://output');

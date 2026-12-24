@@ -148,7 +148,8 @@ class PerbandinganSales
                 'kolom' => ['Produk', $lama['label'], $baru['label'], 'Selisih', 'Naik/turun'],
                 'baris' => $baris,
                 'total_baris' => count($baris),
-                'excel' => false,
+                // Angka asli tiap produk, dipakai untuk file Excel
+                'angka' => array_map(fn (string $p) => [$p, $a[$p] ?? 0, $b[$p] ?? 0], $daftar),
             ],
         ];
     }
