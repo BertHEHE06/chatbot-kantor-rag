@@ -73,6 +73,37 @@ class PeriodeSales
         return ['mulai' => $mulai, 'akhir' => $akhir, 'label' => self::label($mulai, $akhir), 'catatan' => ''];
     }
 
+    /**
+     * "bulan 6-7" dibaca dari kalimat, karena model sering menganggapnya tanggal 6-7.
+     * Mengembalikan isian filter rentang, atau null bila kalimat tidak memakai pola ini.
+     * Urutan terbalik atau bulan di luar 1-12 ditolak oleh hitung().
+     */
+    public static function bacaRentangBulan(string $kalimat, CarbonInterface $hariIni): ?array
+    {
+        $namaBulan = 'januari|februari|maret|april|mei|juni|juli|agustus|september|oktober|november|desember'
+            . '|jan|feb|mar|apr|jun|jul|agu|agt|sep|okt|nov|des';
+        $pola = '/\b(?:bulan|bln)\s+(\d{1,2})\s*(?:-|–|s\/d|sd|sampai|hingga|ke)\s*(?:(?:bulan|bln)\s+)?(\d{1,2})\b'
+            . '(?:\s+(?:tahun\s+)?(20\d{2}))?'
+            // "bulan 1-5 November" adalah tanggal, bukan bulan.
+            . '(?!\s*(?:' . $namaBulan . ')\b)/iu';
+
+        if (preg_match($pola, $kalimat, $p) !== 1) {
+            return null;
+        }
+
+        $awal = (int) $p[1];
+        $akhir = (int) $p[2];
+        // Bulan yang belum dimulai tahun ini berarti tahun lalu.
+        $tahun = isset($p[3]) ? (int) $p[3] : ($awal > $hariIni->month ? $hariIni->year - 1 : $hariIni->year);
+        $hariAkhir = CarbonImmutable::create($tahun, min(max($akhir, 1), 12), 1)->daysInMonth;
+
+        return [
+            'periode' => 'rentang',
+            'tanggal_mulai' => sprintf('%04d-%02d-01', $tahun, $awal),
+            'tanggal_akhir' => sprintf('%04d-%02d-%02d', $tahun, $akhir, $hariAkhir),
+        ];
+    }
+
     private static function satuBulan(int $tahun, int $bulan): array
     {
         $awal = CarbonImmutable::create($tahun, $bulan, 1)->startOfDay();

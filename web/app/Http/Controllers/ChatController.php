@@ -180,6 +180,15 @@ class ChatController extends Controller
         if (! Gate::allows('view-sales')) {
             return $this->hasil('sales', jawaban: 'Maaf, Anda tidak memiliki akses ke data penjualan.');
         }
+        
+        // Permintaan mengubah isi Excel belum bisa dikerjakan: katakan terus terang, jangan menampilkan data lain.
+        $kalimatKecil = mb_strtolower($pertanyaan);
+        if (preg_match('/\b(di)?(tambah(i|in|kan)?|ubah|rubah|ganti|hapus|kurangi|edit)\b/u', $kalimatKecil) === 1
+            && preg_match('/\b(di)?(excel|exel|eksel|kolom|sheet)(nya)?\b/u', $kalimatKecil) === 1) {
+            return $this->hasil('sales', jawaban: 'Isi dan kolom Excel belum bisa diubah lewat chat. '
+                . 'Harga satuan dan nama penjual sudah ada di sheet Detail (tab di bagian bawah file Excel). '
+                . 'Untuk melihatnya di chat, tanyakan "detail transaksi" beserta bulannya.');
+        }
 
         // Daftar produk dari database, hanya milik tim user. Model memilih dari daftar ini, tidak mengarang.
         $daftarProduk = Sale::where('team', $user->team)
@@ -202,6 +211,8 @@ class ChatController extends Controller
 
         $filter = $res->json();
         unset($filter['penjual_id']); // id penjual hanya boleh berasal dari Laravel
+        // "bulan 6-7" dibaca Laravel dan menimpa tebakan model.
+        $filter = array_merge($filter, PeriodeSales::bacaRentangBulan($pertanyaan, now()) ?? []);
 
         $penjual = $this->pilihPenjual($user, $pertanyaan, $filter['penjual'] ?? 'semua');
         if (isset($penjual['tolak'])) {

@@ -276,4 +276,75 @@ class ChatSalesTest extends TestCase
             ->assertOk()
             ->assertJsonCount(3, 'tabel.baris');
     }
+    
+    public function test_rentang_bulan_dibaca_laravel_bukan_model(): void
+    {
+        $user = $this->buatUser('staff', 'sales');
+        foreach (['2026-06-10', '2026-07-20', '2026-08-01'] as $tanggal) {
+            Sale::create([
+                'sale_date' => $tanggal,
+                'product' => 'Keyboard',
+                'quantity' => 1,
+                'unit_price' => 350000,
+                'total' => 350000,
+                'team' => 'sales',
+                'user_id' => $user->id,
+            ]);
+        }
+        // Model salah membaca "6-7" sebagai tanggal 6 Juli.
+        $this->fakeAi([
+            'jenis' => 'detail',
+            'periode' => 'rentang',
+            'tanggal_mulai' => '2026-07-06',
+            'tanggal_akhir' => '2026-07-06',
+        ]);
+
+        $res = $this->tanya($user, 'detail transaksi bulan 6-7')
+            ->assertOk()
+            ->assertJsonPath('tabel.total_baris', 2);
+
+        $this->assertStringContainsString('1 Juni – 31 Juli 2026', $res->json('jawaban'));
+    }
+
+    
+    public function test_permintaan_ubah_excel_dijawab_tetap(): void
+    {
+        $user = $this->buatUser('staff', 'sales');
+        $this->jualNovember($user, 1);
+        $this->fakeAi(['jenis' => 'total']);
+
+        $res = $this->tanya($user, 'di exelnya tambahi harga satuan dan penjualnya siapa aja')
+            ->assertOk()
+            ->assertJsonPath('tabel', null);
+
+        $this->assertStringContainsString('sheet Detail', $res->json('jawaban'));
+        \Illuminate\Support\Facades\Http::assertNotSent(
+            fn ($request) => str_contains($request->url(), '/filter-sales')
+        );
+    }
+
+    public function test_minta_excel_biasa_tetap_dijawab_data(): void
+    {
+        $user = $this->buatUser('staff', 'sales');
+        $this->jualNovember($user, 1);
+        $this->fakeAi(['jenis' => 'detail']);
+
+        $this->tanya($user, 'download excel penjualan bulan lalu')
+            ->assertOk()
+            ->assertJsonPath('tabel.total_baris', 1);
+    }
+
+    
+    public function test_ubah_excel_dengan_awalan_di_juga_dikenali(): void
+    {
+        $user = $this->buatUser('staff', 'sales');
+        $this->jualNovember($user, 1);
+        $this->fakeAi(['jenis' => 'detail']);
+
+        $res = $this->tanya($user, 'tolong diexcel total penjualan September ditambahi harga satuan dan penjualnya')
+            ->assertOk()
+            ->assertJsonPath('tabel', null);
+
+        $this->assertStringContainsString('sheet Detail', $res->json('jawaban'));
+    }
 }
