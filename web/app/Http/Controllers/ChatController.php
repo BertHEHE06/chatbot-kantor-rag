@@ -8,6 +8,7 @@ use App\Models\Salary;
 use App\Models\User;
 use App\Support\ExcelSales;
 use App\Support\LaporanSales;
+use App\Support\PerbandinganSales;
 use App\Support\PeriodeSales;
 use Carbon\CarbonInterface;
 use Illuminate\Http\Client\ConnectionException;
@@ -82,7 +83,8 @@ class ChatController extends Controller
         } catch (InvalidArgumentException) {
             abort(404);
         }
-                // Nama hanya untuk judul saat penjual disebut namanya; "saya" tetap ditulis "Anda".
+
+        // Nama hanya untuk judul saat penjual disebut namanya; "saya" tetap ditulis "Anda".
         $namaPenjual = ($filter['penjual'] ?? '') === 'nama'
             ? Str::before(trim((string) User::find($filter['penjual_id'])?->name), ' ')
             : null;
@@ -180,7 +182,7 @@ class ChatController extends Controller
         if (! Gate::allows('view-sales')) {
             return $this->hasil('sales', jawaban: 'Maaf, Anda tidak memiliki akses ke data penjualan.');
         }
-        
+
         // Permintaan mengubah isi Excel belum bisa dikerjakan: katakan terus terang, jangan menampilkan data lain.
         $kalimatKecil = mb_strtolower($pertanyaan);
         if (preg_match('/\b(di)?(tambah(i|in|kan)?|ubah|rubah|ganti|hapus|kurangi|edit)\b/u', $kalimatKecil) === 1
@@ -188,6 +190,10 @@ class ChatController extends Controller
             return $this->hasil('sales', jawaban: 'Isi dan kolom Excel belum bisa diubah lewat chat. '
                 . 'Harga satuan dan nama penjual sudah ada di sheet Detail (tab di bagian bawah file Excel). '
                 . 'Untuk melihatnya di chat, tanyakan "detail transaksi" beserta bulannya.');
+        }
+
+        if (PerbandinganSales::diminta($pertanyaan)) {
+            return $this->jalurBanding($user, $pertanyaan);
         }
 
         // Daftar produk dari database, hanya milik tim user. Model memilih dari daftar ini, tidak mengarang.
@@ -211,6 +217,7 @@ class ChatController extends Controller
 
         $filter = $res->json();
         unset($filter['penjual_id']); // id penjual hanya boleh berasal dari Laravel
+
         // "bulan 6-7" dibaca Laravel dan menimpa tebakan model.
         $filter = array_merge($filter, PeriodeSales::bacaRentangBulan($pertanyaan, now()) ?? []);
 
@@ -256,20 +263,7 @@ class ChatController extends Controller
             return $this->hasil('sales', jawaban: 'Periode yang Anda sebut belum jelas. Coba sebut bulan dan tahun, misalnya "penjualan November 2026".');
         }
 
-        // Laravel yang menjalankan query, dengan tim dari akun yang login (bukan dari model).
-        $laporan = LaporanSales::buat(
-            $filter['jenis'] ?? 'total',
-            $user->team,
-            $periode['mulai'],
-            $periode['akhir'],
-            $periode['label'],
-            $filter['produk'] ?? '',
-            (int) ($filter['jumlah'] ?? 5),
-            penjualId: $penjualId,
-            namaPenjual: $namaPenjual,
-        );
-
-                // "Per penjual" menampilkan semua penjual, kecuali angkanya disebut ("3 penjual terbaik").
+        // "Per penjual" menampilkan semua penjual, kecuali angkanya disebut ("3 penjual terbaik").
         if (($filter['jenis'] ?? '') === 'per_penjual'
             && preg_match('/\b\d+\s+(penjual|orang|sales)\b|\btop\s*\d+/iu', $pertanyaan) !== 1) {
             $filter['jumlah'] = 50;
@@ -311,6 +305,58 @@ class ChatController extends Controller
         ]);
 
         return $this->hasil('sales', jawaban: $kalimat, tabel: $tabel, filter: $simpanFilter);
+    }
+
+    // "bandingkan Oktober dan November": dibaca dan dihitung Laravel, model filter tidak dipakai.
+    private function jalurBanding(User $user, string $pertanyaan): array
+    {
+        $jawab = fn (string $teks) => $this->hasil('sales', jawaban: $teks);
+        $contoh = 'misalnya "bandingkan penjualan Oktober dan November".';
+        $kalimat = mb_strtolower($pertanyaan);
+
+        $penjual = $this->pilihPenjual($user, $pertanyaan, preg_match('/\b(saya|aku)\b/u', $kalimat) === 1 ? 'saya' : 'semua');
+        if (isset($penjual['tolak'])) {
+            return $jawab($penjual['tolak']);
+        }
+
+        $daftarProduk = Sale::where('team', $user->team)->distinct()->orderBy('product')->pluck('product')->all();
+
+        $asing = PerbandinganSales::kataAsing(
+            $kalimat,
+            $daftarProduk,
+            [Str::before(trim($user->name), ' '), (string) $penjual['nama']]
+        );
+        if ($asing !== []) {
+            return $jawab('Saya belum paham kata "' . implode('", "', $asing) . '" dalam perbandingan. Tulis ' . $contoh);
+        }
+
+        $produk = PerbandinganSales::cariProduk($kalimat, $daftarProduk);
+        if (count($produk) > 1) {
+            return $jawab('Perbandingan baru bisa untuk satu produk atau semua produk.');
+        }
+
+        try {
+            $bulan = PerbandinganSales::bacaBulan($kalimat, now());
+        } catch (InvalidArgumentException) {
+            return $jawab('Bulannya belum jelas. Tulis ' . $contoh);
+        }
+        if (count($bulan) !== 2) {
+            return $jawab('Sebutkan dua bulan yang berbeda, ' . $contoh);
+        }
+
+        [$lama, $baru] = $bulan;
+        $sebut = match ($penjual['penjual']) {
+            'saya' => 'Anda',
+            'nama' => 'oleh ' . $penjual['nama'],
+            default => '',
+        };
+        $hasil = PerbandinganSales::buat($user->team, $lama, $baru, $produk[0] ?? '', $penjual['id'], $sebut);
+
+        $catatan = $baru['akhir']->greaterThan(now())
+            ? "Catatan: {$baru['label']} belum penuh sebulan, datanya baru sampai hari ini.\n\n"
+            : '';
+
+        return $this->hasil('sales', jawaban: $catatan . $hasil['kalimat'], tabel: $hasil['tabel']);
     }
 
     // Penjual mana yang dimaksud. Nama dicari Laravel di kalimat sekarang, bukan dipercaya dari model.
@@ -400,6 +446,7 @@ class ChatController extends Controller
             ? null
             : ['penjual' => 'nama', 'id' => $target->id, 'nama' => Str::before(trim($target->name), ' ')];
     }
+
     // Periode dari filter hasil model; dipakai saat menjawab di chat dan saat membuat Excel.
     // Nilai kosong (0, '') dibuang supaya dianggap tidak disebut.
     private function hitungPeriode(array $filter, CarbonInterface $hariIni): array

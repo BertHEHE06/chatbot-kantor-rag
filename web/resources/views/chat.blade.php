@@ -104,7 +104,7 @@
                 const isi = t.baris.slice(mulai, mulai + BARIS_PER_HALAMAN).map(baris => {
                     const tr = el('tr');
                     baris.forEach(sel => {
-                        const angka = /^(Rp )?[\d.]+$/.test(sel);
+                        const angka = /^([+-]?(Rp )?[\d.,]+%?|-|baru)$/.test(sel);
                         tr.appendChild(el('td', 'px-2 py-1 whitespace-nowrap border border-gray-200 ' + (angka ? 'text-right' : 'text-left'), sel));
                     });
                     return tr;
@@ -170,7 +170,7 @@
             // Tabel dan tombol Excel hanya ada untuk jawaban sales yang punya data
             if (p.tabel) {
                 isi.appendChild(tabelHasil(p.tabel));
-                if (p.jenis === 'sales' && p.pesan_id) {
+                if (p.jenis === 'sales' && p.pesan_id && p.tabel.excel !== false) {
                     isi.appendChild(tombolExcel(p.pesan_id));
                 }
             }
