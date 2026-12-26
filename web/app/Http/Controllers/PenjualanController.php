@@ -4,11 +4,16 @@ namespace App\Http\Controllers;
 
 use App\Models\Sale;
 use App\Models\User;
+use App\Support\ExcelSales;
 use App\Support\LaporanSales;
+use App\Support\PeriodeSales;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class PenjualanController extends Controller
 {
@@ -23,43 +28,21 @@ class PenjualanController extends Controller
         Gate::authorize('view-sales');
 
         $team = $request->user()->team;
-        $bulanIni = now()->format('Y-m');
+        $f = $this->bacaFilter($request, $team);
 
-        // Isi pilihan filter, hanya dari data tim sendiri
         $daftarBulan = Sale::where('team', $team)->distinct()->pluck('sale_date')
             ->map(fn ($tanggal) => substr((string) $tanggal, 0, 7))
-            ->push($bulanIni)
+            ->push(now()->format('Y-m'))
             ->unique()
             ->sortDesc()
             ->values()
             ->mapWithKeys(fn ($b) => [$b => CarbonImmutable::parse($b . '-01')->locale('id')->translatedFormat('F Y')]);
 
-        $daftarProduk = Sale::where('team', $team)->distinct()->orderBy('product')->pluck('product');
-
-        $daftarPenjual = User::whereIn('id', Sale::where('team', $team)->select('user_id'))
-            ->orderBy('name')
-            ->pluck('name', 'id');
-
-        // Nilai filter dari URL; yang tidak dikenal diabaikan
-        $bulan = $request->query('bulan');
-        if (! is_string($bulan) || ! preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $bulan)) {
-            $bulan = $bulanIni;
-        }
-
-        $produk = $request->query('produk');
-        $produk = is_string($produk) && $daftarProduk->contains($produk) ? $produk : '';
-
-        $penjual = $request->query('penjual');
-        $penjual = is_string($penjual) || is_int($penjual) ? (int) $penjual : 0;
-        $penjual = $daftarPenjual->has($penjual) ? $penjual : 0;
-
-        $awal = CarbonImmutable::parse($bulan . '-01');
-
         $query = Sale::where('team', $team)
-            ->whereDate('sale_date', '>=', $awal->toDateString())
-            ->whereDate('sale_date', '<=', $awal->endOfMonth()->toDateString())
-            ->when($produk !== '', fn ($q) => $q->where('product', $produk))
-            ->when($penjual !== 0, fn ($q) => $q->where('user_id', $penjual));
+            ->whereDate('sale_date', '>=', $f['mulai']->toDateString())
+            ->whereDate('sale_date', '<=', $f['akhir']->toDateString())
+            ->when($f['produk'] !== '', fn ($q) => $q->where('product', $f['produk']))
+            ->when($f['penjual'] !== 0, fn ($q) => $q->where('user_id', $f['penjual']));
 
         $ringkasan = [
             'omzet' => (int) (clone $query)->sum('total'),
@@ -73,15 +56,126 @@ class PenjualanController extends Controller
             ->withQueryString();
 
         return view('penjualan', [
+            ...$f,
             'daftarBulan' => $daftarBulan,
-            'daftarProduk' => $daftarProduk,
-            'daftarPenjual' => $daftarPenjual,
-            'bulan' => $bulan,
-            'produk' => $produk,
-            'penjual' => $penjual,
             'ringkasan' => $ringkasan,
             'transaksi' => $transaksi,
+            // Dikirim ke tombol Excel supaya isi file sama dengan yang di layar
+            'query' => array_filter([
+                'bulan' => $f['bulan'],
+                'dari' => $f['pakaiTanggal'] ? $f['dari'] : '',
+                'sampai' => $f['pakaiTanggal'] ? $f['sampai'] : '',
+                'produk' => $f['produk'],
+                'penjual' => $f['penjual'],
+            ]),
             'rupiah' => fn ($nilai) => LaporanSales::rupiah((int) $nilai),
         ]);
+    }
+
+    public function excel(Request $request): StreamedResponse
+    {
+        Gate::authorize('view-sales');
+
+        $team = $request->user()->team;
+        $f = $this->bacaFilter($request, $team);
+
+        $namaPenjual = $f['penjual'] !== 0
+            ? Str::before(trim((string) $f['daftarPenjual'][$f['penjual']]), ' ')
+            : null;
+
+        $excel = ExcelSales::buat(
+            $team,
+            $f['mulai'],
+            $f['akhir'],
+            $f['label'],
+            $f['produk'],
+            $f['penjual'] !== 0 ? $f['penjual'] : null,
+            $namaPenjual,
+        );
+
+        return response()->streamDownload(
+            function () use ($excel) {
+                (new Xlsx($excel))->save('php://output');
+            },
+            'penjualan-' . Str::slug(str_replace('–', '-', $f['label'])) . '.xlsx',
+            ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']
+        );
+    }
+
+    /**
+     * Baca filter dari URL. Nilai yang tidak dikenal diabaikan.
+     * Dipakai halaman dan Excel, supaya keduanya selalu sama.
+     */
+    private function bacaFilter(Request $request, string $team): array
+    {
+        $daftarProduk = Sale::where('team', $team)->distinct()->orderBy('product')->pluck('product');
+
+        $daftarPenjual = User::whereIn('id', Sale::where('team', $team)->select('user_id'))
+            ->orderBy('name')
+            ->pluck('name', 'id');
+
+        $bulan = $request->query('bulan');
+        if (! is_string($bulan) || ! preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $bulan)) {
+            $bulan = now()->format('Y-m');
+        }
+
+        $produk = $request->query('produk');
+        $produk = is_string($produk) && $daftarProduk->contains($produk) ? $produk : '';
+
+        $penjual = $request->query('penjual');
+        $penjual = is_string($penjual) || is_int($penjual) ? (int) $penjual : 0;
+        $penjual = $daftarPenjual->has($penjual) ? $penjual : 0;
+
+        // Tanggal mengalahkan bulan. Salah satu saja: sampai hari ini, atau dari awal bulannya.
+        $dari = $this->bacaTanggal($request->query('dari'));
+        $sampai = $this->bacaTanggal($request->query('sampai'));
+        $pakaiTanggal = $dari !== '' || $sampai !== '';
+        $catatan = '';
+
+        $awalBulan = CarbonImmutable::parse($bulan . '-01');
+        $mulai = $awalBulan->toDateString();
+        $akhir = $awalBulan->endOfMonth()->toDateString();
+
+        if ($pakaiTanggal) {
+            $dariDipakai = $dari !== '' ? $dari : CarbonImmutable::parse($sampai)->startOfMonth()->toDateString();
+            $sampaiDipakai = $sampai !== '' ? $sampai : now()->toDateString();
+
+            if ($dariDipakai > $sampaiDipakai) {
+                $catatan = 'Tanggal Sampai lebih awal dari tanggal Dari, jadi yang ditampilkan data per bulan.';
+                $pakaiTanggal = false;
+            } else {
+                [$mulai, $akhir] = [$dariDipakai, $sampaiDipakai];
+            }
+        }
+
+        $periode = PeriodeSales::hitung(
+            ['periode' => 'rentang', 'tanggal_mulai' => $mulai, 'tanggal_akhir' => $akhir],
+            now(),
+        );
+
+        return [
+            'mulai' => $periode['mulai'],
+            'akhir' => $periode['akhir'],
+            'label' => $periode['label'],
+            'bulan' => $bulan,
+            'dari' => $dari,
+            'sampai' => $sampai,
+            'pakaiTanggal' => $pakaiTanggal,
+            'catatan' => $catatan,
+            'produk' => $produk,
+            'penjual' => $penjual,
+            'daftarProduk' => $daftarProduk,
+            'daftarPenjual' => $daftarPenjual,
+        ];
+    }
+
+    // Hanya tanggal yang benar-benar ada, format Y-m-d; selain itu dianggap kosong
+    private function bacaTanggal(mixed $nilai): string
+    {
+        if (! is_string($nilai) || ! preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $nilai, $m)) {
+            return '';
+        }
+
+        return checkdate((int) $m[2], (int) $m[3], (int) $m[1]) ? $nilai : '';
     }
 }

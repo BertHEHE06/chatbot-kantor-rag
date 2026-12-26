@@ -15,6 +15,14 @@
                     </select>
                 </label>
 
+                <label class="text-sm text-gray-600">Dari
+                    <input type="date" name="dari" value="{{ $dari }}" class="block mt-1 rounded-md border-gray-300 text-sm">
+                </label>
+
+                <label class="text-sm text-gray-600">Sampai
+                    <input type="date" name="sampai" value="{{ $sampai }}" class="block mt-1 rounded-md border-gray-300 text-sm">
+                </label>
+
                 <label class="text-sm text-gray-600">Produk
                     <select name="produk" class="block mt-1 rounded-md border-gray-300 text-sm">
                         <option value="">Semua produk</option>
@@ -34,7 +42,22 @@
                 </label>
 
                 <button type="submit" class="px-4 py-2 bg-gray-800 text-white text-sm rounded-md">Tampilkan</button>
+                <a href="{{ route('penjualan') }}" class="py-2 text-sm text-gray-500 underline">Reset</a>
+
+                <p class="w-full text-xs text-gray-500">Kalau Dari atau Sampai diisi, pilihan Bulan tidak dipakai.</p>
             </form>
+
+            @if ($catatan !== '')
+                <div class="bg-yellow-50 text-yellow-800 text-sm rounded-md p-3">{{ $catatan }}</div>
+            @endif
+
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="text-sm text-gray-600">Menampilkan: <span class="font-medium text-gray-900">{{ $label }}</span></div>
+
+                @if ($transaksi->total() > 0)
+                    <a href="{{ route('penjualan.excel', $query) }}" class="px-4 py-2 bg-gray-800 text-white text-sm rounded-md">Download Excel</a>
+                @endif
+            </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div class="bg-white shadow sm:rounded-lg p-4">

@@ -24,6 +24,7 @@ Route::middleware('auth')->group(function () {
     Route::post('/chat', [ChatController::class, 'kirim'])->name('chat.kirim');
     Route::get('/chat/pesan/{pesan}/excel', [ChatController::class, 'unduhExcel'])->name('chat.excel');
     Route::get('/penjualan', [PenjualanController::class, 'index'])->name('penjualan');
+    Route::get('/penjualan/excel', [PenjualanController::class, 'excel'])->name('penjualan.excel');
 });
 
 require __DIR__.'/auth.php';
