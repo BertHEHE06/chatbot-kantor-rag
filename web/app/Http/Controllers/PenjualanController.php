@@ -8,6 +8,7 @@ use App\Support\ExcelSales;
 use App\Support\LaporanSales;
 use App\Support\PeriodeSales;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
@@ -18,6 +19,10 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class PenjualanController extends Controller
 {
     private const BARIS_PER_HALAMAN = 10;
+
+    // Urutan warna tetap; warna mengikuti produk, bukan peringkatnya
+    private const WARNA = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
+    private const WARNA_LAINNYA = '#9ca3af';
 
     /**
      * Halaman lihat data penjualan. Hanya baca.
@@ -38,6 +43,8 @@ class PenjualanController extends Controller
             ->values()
             ->mapWithKeys(fn ($b) => [$b => CarbonImmutable::parse($b . '-01')->locale('id')->translatedFormat('F Y')]);
 
+        $tab = $request->query('tab') === 'grafik' ? 'grafik' : 'data';
+
         $query = Sale::where('team', $team)
             ->whereDate('sale_date', '>=', $f['mulai']->toDateString())
             ->whereDate('sale_date', '<=', $f['akhir']->toDateString())
@@ -50,6 +57,8 @@ class PenjualanController extends Controller
             'unit' => (int) (clone $query)->sum('quantity'),
         ];
 
+        $grafik = $tab === 'grafik' ? $this->grafik(clone $query, $team, $f) : null;
+
         $transaksi = $query->orderByDesc('sale_date')
             ->orderByDesc('id')
             ->paginate(self::BARIS_PER_HALAMAN)
@@ -58,6 +67,8 @@ class PenjualanController extends Controller
         return view('penjualan', [
             ...$f,
             'daftarBulan' => $daftarBulan,
+            'tab' => $tab,
+            'grafik' => $grafik,
             'ringkasan' => $ringkasan,
             'transaksi' => $transaksi,
             // Dikirim ke tombol Excel supaya isi file sama dengan yang di layar
@@ -100,6 +111,58 @@ class PenjualanController extends Controller
             'penjualan-' . Str::slug(str_replace('–', '-', $f['label'])) . '.xlsx',
             ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']
         );
+    }
+
+    // Data grafik: tren 12 bulan, lalu omzet per produk dan per penjual pada periode yang dipilih
+    private function grafik(Builder $periode, string $team, array $f): array
+    {
+        $hari = CarbonImmutable::now()->startOfDay();
+        $akhir = CarbonImmutable::parse($f['akhir']->toDateString())->min($hari);
+        $bulanAkhir = $akhir->startOfMonth();
+
+        $perBulan = Sale::where('team', $team)
+            ->whereDate('sale_date', '>=', $bulanAkhir->subMonths(11)->toDateString())
+            ->whereDate('sale_date', '<=', $bulanAkhir->endOfMonth()->min($hari)->toDateString())
+            ->when($f['produk'] !== '', fn ($q) => $q->where('product', $f['produk']))
+            ->when($f['penjual'] !== 0, fn ($q) => $q->where('user_id', $f['penjual']))
+            ->get(['sale_date', 'total'])
+            ->groupBy(fn ($s) => substr((string) $s->sale_date, 0, 7))
+            ->map->sum('total');
+
+        $bulan = collect(range(11, 0))->map(fn ($mundur) => $bulanAkhir->subMonths($mundur));
+
+        $baris = $periode->get(['product', 'total', 'user_id']);
+        $semuaProduk = $f['daftarProduk']->values();
+
+        $perProduk = $baris
+            ->groupBy(fn ($s) => $semuaProduk->search($s->product) < count(self::WARNA) ? $s->product : 'Lainnya')
+            ->map(fn ($grup) => (int) $grup->sum('total'))
+            ->sortDesc();
+
+        $perPenjual = $baris->groupBy('user_id')
+            ->map(fn ($grup) => (int) $grup->sum('total'))
+            ->sortDesc();
+
+        return [
+            'tren' => [
+                'label' => $bulan->map(fn ($b) => $b->locale('id')->translatedFormat('M y'))->all(),
+                'nilai' => $bulan->map(fn ($b) => (int) $perBulan->get($b->format('Y-m'), 0))->all(),
+                'berjalan' => $bulanAkhir->isSameMonth($hari),
+            ],
+            'produk' => [
+                'label' => $perProduk->keys()->all(),
+                'nilai' => $perProduk->values()->all(),
+                'warna' => $perProduk->keys()->map(function ($p) use ($semuaProduk) {
+                    $i = $semuaProduk->search($p);
+
+                    return $i === false ? self::WARNA_LAINNYA : (self::WARNA[$i] ?? self::WARNA_LAINNYA);
+                })->all(),
+            ],
+            'penjual' => [
+                'label' => $perPenjual->keys()->map(fn ($id) => $f['daftarPenjual'][$id] ?? '-')->all(),
+                'nilai' => $perPenjual->values()->all(),
+            ],
+        ];
     }
 
     /**

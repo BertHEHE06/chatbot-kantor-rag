@@ -6,7 +6,15 @@
     <div class="py-8">
         <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-4">
 
+            <div class="flex gap-6 border-b border-gray-300 text-sm">
+                @foreach (['data' => 'Data', 'grafik' => 'Grafik'] as $kunci => $judul)
+                    <a href="{{ route('penjualan', $query + ['tab' => $kunci]) }}"
+                       class="pb-2 border-b-2 {{ $tab === $kunci ? 'border-gray-800 font-medium text-gray-900' : 'border-transparent text-gray-500 hover:text-gray-700' }}">{{ $judul }}</a>
+                @endforeach
+            </div>
+
             <form method="GET" action="{{ route('penjualan') }}" class="bg-white shadow sm:rounded-lg p-4 flex flex-wrap items-end gap-3">
+                <input type="hidden" name="tab" value="{{ $tab }}">
                 <label class="text-sm text-gray-600">Bulan
                     <select name="bulan" class="block mt-1 rounded-md border-gray-300 text-sm">
                         @foreach ($daftarBulan as $nilai => $nama)
@@ -42,7 +50,7 @@
                 </label>
 
                 <button type="submit" class="px-4 py-2 bg-gray-800 text-white text-sm rounded-md">Tampilkan</button>
-                <a href="{{ route('penjualan') }}" class="py-2 text-sm text-gray-500 underline">Reset</a>
+                <a href="{{ route('penjualan', ['tab' => $tab]) }}" class="py-2 text-sm text-gray-500 underline">Reset</a>
 
                 <p class="w-full text-xs text-gray-500">Kalau Dari atau Sampai diisi, pilihan Bulan tidak dipakai.</p>
             </form>
@@ -74,6 +82,7 @@
                 </div>
             </div>
 
+            @if ($tab === 'data')
             <div class="bg-white shadow sm:rounded-lg p-4">
                 <div class="overflow-x-auto">
                     <table class="min-w-full text-sm border-collapse">
@@ -130,6 +139,51 @@
                     </div>
                 @endif
             </div>
+            @else
+                <div class="bg-white shadow sm:rounded-lg p-4">
+                    <div class="font-medium text-gray-900">Omzet 12 bulan</div>
+                    @if ($grafik['tren']['berjalan'])
+                        <div class="text-xs text-gray-500">Batang paling kanan adalah bulan berjalan, belum selesai.</div>
+                    @endif
+                    <div class="relative h-72 mt-3"><canvas id="grafik-tren"></canvas></div>
+                    <details class="mt-2 text-sm text-gray-600">
+                        <summary class="cursor-pointer">Lihat angka</summary>
+                        <ul class="mt-2 max-w-xs">
+                            @foreach ($grafik['tren']['label'] as $i => $nama)
+                                <li class="flex justify-between gap-6"><span>{{ $nama }}</span><span>{{ $rupiah($grafik['tren']['nilai'][$i]) }}</span></li>
+                            @endforeach
+                        </ul>
+                    </details>
+                </div>
+
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    @foreach (['produk' => 'Omzet per produk', 'penjual' => 'Omzet per penjual'] as $kunci => $judul)
+                        <div class="bg-white shadow sm:rounded-lg p-4">
+                            <div class="font-medium text-gray-900">{{ $judul }}</div>
+                            @if (empty($grafik[$kunci]['nilai']))
+                                <div class="py-8 text-center text-sm text-gray-500">Tidak ada transaksi untuk filter ini.</div>
+                            @else
+                                <div class="relative h-56 mt-3"><canvas id="grafik-{{ $kunci }}"></canvas></div>
+                                <ul class="mt-3 text-sm space-y-1">
+                                    @foreach ($grafik[$kunci]['label'] as $i => $nama)
+                                        <li class="flex items-center justify-between gap-3">
+                                            <span class="flex items-center gap-2 text-gray-700">
+                                                @if ($kunci === 'produk')
+                                                    <span class="inline-block w-3 h-3 rounded-sm" style="background: {{ $grafik['produk']['warna'][$i] }}"></span>
+                                                @endif
+                                                {{ $nama }}
+                                            </span>
+                                            <span class="text-gray-900 whitespace-nowrap">{{ $rupiah($grafik[$kunci]['nilai'][$i]) }}</span>
+                                        </li>
+                                    @endforeach
+                                </ul>
+                            @endif
+                        </div>
+                    @endforeach
+                </div>
+
+                <script type="application/json" id="data-grafik">@json($grafik)</script>
+            @endif
         </div>
     </div>
 </x-app-layout>
