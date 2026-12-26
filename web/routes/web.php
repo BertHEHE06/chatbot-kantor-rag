@@ -3,6 +3,7 @@
 use App\Http\Controllers\ProfileController;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\ChatController;
+use App\Http\Controllers\PenjualanController;
 
 Route::get('/', function () {
     return view('welcome');
@@ -22,6 +23,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/chat', [ChatController::class, 'index'])->name('chat');
     Route::post('/chat', [ChatController::class, 'kirim'])->name('chat.kirim');
     Route::get('/chat/pesan/{pesan}/excel', [ChatController::class, 'unduhExcel'])->name('chat.excel');
+    Route::get('/penjualan', [PenjualanController::class, 'index'])->name('penjualan');
 });
 
 require __DIR__.'/auth.php';
